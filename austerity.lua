@@ -19550,6 +19550,7 @@ No script distance limit; only loaded vehicles can be shown.	Лимита дис
 Only streamed-in vehicles can be displayed. Distant AlwaysOnTop Chams also uses a 2D box.	Отображается только загруженный транспорт. Для далёкого транспорта также показывается 2D-рамка.
 Vehicles	Транспорт
 Vehicle ESP	ESP транспорта
+Money printer ESP	ESP денежных принтеров
 Vehicle chams	Подсветка транспорта
 Vehicle name	Название транспорта
 Vehicle text	Текст транспорта
@@ -20022,12 +20023,16 @@ Keybind List	Список клавиш
 Menu Keybind	Клавиша меню
 Menu Size	Размер меню
 Mobile buttons	Кнопки на телефоне
+Remove all buttons	Удалить все кнопки
+All buttons removed	Все кнопки удалены
 Move buttons	Переместить кнопки
 Reset button positions	Сбросить позиции кнопок
 Show touch buttons	Показывать сенсорные кнопки
 Button transparency	Прозрачность кнопок
 Selected button size	Размер выбранной кнопки
 Apply size to all buttons	Применить размер ко всем кнопкам
+Arrange visible buttons	Упорядочить видимые кнопки
+Store confirmed pickups	Сохранять подобранные предметы
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -41873,7 +41878,9 @@ guard("assets", function()
 	local function mute(inst)
 		local entry = hooked[inst];
 		if not entry then return end;
-		if H.Hush and not ownSound(inst) and wantedMute(inst) then
+		local replaceShot = H.ShootEnabled and H.Shoot ~= "Off"
+			and localGameShotTool(inst) ~= nil and resolve(H.Shoot, soundFiles) ~= nil;
+		if not ownSound(inst) and ((H.Hush and wantedMute(inst)) or replaceShot) then
 			if not entry.muted then entry.volume = inst.Volume end;
 			entry.muted = true;
 			if inst.Volume ~= 0 then inst.Volume = 0 end;
@@ -41949,7 +41956,7 @@ guard("assets", function()
 		keep(inst:GetAttributeChangedSignal("VisualsOwned"):Connect(function() mute(inst) end));
 		keep(inst:GetPropertyChangedSignal("Volume"):Connect(function()
 			if not entry.muted then entry.volume = inst.Volume end;
-			if ALIVE and H.Hush and inst.Volume ~= 0 then mute(inst) end;
+			if ALIVE and inst.Volume ~= 0 then mute(inst) end;
 		end));
 		keep(inst.Destroying:Connect(function() unhookSound(inst) end));
 		mute(inst);
@@ -42119,7 +42126,6 @@ guard("assets", function()
 			lastAttackAt = info.at or os.clock();
 			lastAttackRole = toolKind(info.tool) or (info.kind == "shot" and "Sheriff") or (info.kind == "melee" and "Murderer") or lastAttackRole;
 
-			if info.kind == "shot" and (info.source == "tool" or info.source == "input") then playShot("combat", info.tool) end;
 		end);
 		combatConnections[#combatConnections + 1] = ESP.Combat.Kill.Event:Connect(function(info)
 			local attack = type(info) == "table" and info.attack or nil;
@@ -42129,11 +42135,11 @@ guard("assets", function()
 	end;
 
 	Sections.WorldMisc:AddLabel("Enable shoot sound"):AddToggle({
-		Default = true, Flag = "shoot_sound_enabled", Callback = function(v) H.ShootEnabled = v == true end,
+		Default = true, Flag = "shoot_sound_enabled", Callback = function(v) H.ShootEnabled = v == true; scan() end,
 	});
 	Sections.WorldMisc:AddLabel("Shoot"):AddDropdown({
 		Default = "Off", Values = soundNames, Flag = "hitsound",
-		Callback = function(v) H.Shoot = v; end,
+		Callback = function(v) H.Shoot = v; scan() end,
 	});
 	Sections.WorldMisc:AddLabel("Shoot Volume"):AddSlider({
 		Min = 0, Max = 100, Default = 50, Type = "%", Size = 90, Flag = "sound_volume",
@@ -46167,15 +46173,7 @@ do
 
     local touchGroup = Tabs.Keybind:AddRightGroupbox("Mobile buttons", "hand")
     local mobileSizes, syncingMobileSize = {}, false
-    local syncMobileSize, persistMobile = function() end, function() return false end
-    local saveGeneration = 0
-    local function scheduleMobileSave()
-        saveGeneration = saveGeneration + 1
-        local generation = saveGeneration
-        task.delay(0.6, function()
-            if not Unloaded and generation == saveGeneration then persistMobile() end
-        end)
-    end
+    local syncMobileSize = function() end
     for _, spec in ipairs(actions) do
         mobileSizes[spec.id] = 54
         local state = { Value = spec.default == true, Kind = "toggle" }
@@ -46192,30 +46190,39 @@ do
         if not spec then return end
         Toggles["MB_" .. spec.id]:SetValue(true)
         Toggles.MB_Show:SetValue(true)
-        persistMobile()
         notify("Mobile buttons", spec.title .. " added")
     end })
     touchGroup:AddButton({ Text = "Remove button", Func = function()
         local spec = byTitle[O("MB_Feature")]
         if not spec then return end
         Toggles["MB_" .. spec.id]:SetValue(false)
-        persistMobile()
         notify("Mobile buttons", spec.title .. " removed")
+    end })
+    touchGroup:AddButton({ Text = "Remove all buttons", Func = function()
+        for _, spec in ipairs(actions) do Toggles["MB_" .. spec.id]:SetValue(false) end
+        notify("Mobile buttons", "All buttons removed")
     end })
     touchGroup:AddSlider("MB_Size", { Text = "Selected button size", Default = 54, Min = 40, Max = 84, Rounding = 0, Callback = function(value)
         if syncingMobileSize then return end
         local spec = byTitle[O("MB_Feature")]
-        if spec then mobileSizes[spec.id] = value; scheduleMobileSave() end
+        local control = NeverLose.Lib.pool.MB_Size
+        if control and type(control.get) == "function" then
+            local ok, current = pcall(control.get)
+            if ok and type(current) == "number" and current ~= value then
+                if Options.MB_Size then Options.MB_Size.Value = current end
+                return
+            end
+        end
+        if spec and mobileSizes[spec.id] ~= value then mobileSizes[spec.id] = value end
     end })
     touchGroup:AddButton({ Text = "Apply size to all buttons", Func = function()
         local size = O("MB_Size") or 54
         for _, spec in ipairs(actions) do mobileSizes[spec.id] = size end
-        scheduleMobileSave()
         notify("Mobile buttons", "Size applied to all buttons")
     end })
     touchGroup:AddToggle("MB_Show", { Text = "Show touch buttons", Default = IS_MOBILE })
     touchGroup:AddToggle("MB_Edit", { Text = "Move buttons", Default = false })
-    touchGroup:AddSlider("MB_Transparency", { Text = "Button transparency", Default = 0.15, Min = 0, Max = 0.7, Rounding = 2 })
+    touchGroup:AddSlider("MB_Transparency", { Text = "Button transparency", Default = 0.15, Min = 0, Max = 1, Rounding = 2 })
     touchGroup:AddLabel("Drag in Move mode; save positions with the shared config.", true)
     local screen = Instance.new("ScreenGui")
     screen.Name, screen.ResetOnSpawn, screen.IgnoreGuiInset = "AusterityTouchShortcuts", false, true
@@ -46228,12 +46235,12 @@ do
     local function buttonDimensions(size)
         return math.floor(size * 1.6 + 0.5), math.floor(size * 0.8 + 0.5)
     end
-    local function defaultPosition(i)
+    local function defaultPosition(i, spec, gridSize)
         local viewport = Camera and Camera.ViewportSize
         local width = viewport and math.max(viewport.X, 1) or 600
         local height = viewport and math.max(viewport.Y, 1) or 340
-        local spec = actions[i]
-        local buttonWidth, buttonHeight = buttonDimensions(spec and mobileSizes[spec.id] or 54)
+        spec = spec or actions[i]
+        local buttonWidth, buttonHeight = buttonDimensions(gridSize or (spec and mobileSizes[spec.id]) or 54)
         local rowCount = math.max(1, math.floor(height * 0.65 / (buttonHeight + 8)))
         local column, row = math.floor((i - 1) / rowCount), (i - 1) % rowCount
         local mx, my = math.min(0.5, buttonWidth / (2 * width)), math.min(0.5, buttonHeight / (2 * height))
@@ -46262,7 +46269,6 @@ do
             end
         end)
     end
-    local function savePositions() return true end
     Config.RegisterConfigData("integrated_mobile_buttons", function()
         local visible = {}
         for _, spec in ipairs(actions) do visible[spec.id] = T("MB_" .. spec.id) end
@@ -46286,7 +46292,6 @@ do
         end
         return true
     end)
-    persistMobile = savePositions
     syncMobileSize = function()
         local spec = byTitle[O("MB_Feature")]
         if not (spec and Options.MB_Size) then return end
@@ -46369,13 +46374,26 @@ do
     track(UIS.InputEnded:Connect(function(input)
         if drag and input == drag.input then
             drag = nil
-            if type(writefile) == "function" and not savePositions() then notify("Touch shortcuts", "Could not save button positions") end
         end
     end))
+    touchGroup:AddButton({ Text = "Arrange visible buttons", Func = function()
+        drag = nil
+        local index = 0
+        local largest = 40
+        for _, spec in ipairs(actions) do
+            if T("MB_" .. spec.id) then largest = math.max(largest, mobileSizes[spec.id] or 54) end
+        end
+        for _, spec in ipairs(actions) do
+            if T("MB_" .. spec.id) then
+                index = index + 1
+                positions[spec.id] = defaultPosition(index, spec, largest)
+                layoutButton(spec)
+            end
+        end
+    end })
     touchGroup:AddButton({ Text = "Reset button positions", Func = function()
         drag = nil
         for i, spec in ipairs(actions) do positions[spec.id] = defaultPosition(i); layoutButton(spec) end
-        savePositions()
     end })
     local elapsed = 0
     track(RunService.Heartbeat:Connect(function(dt)
@@ -46392,6 +46410,9 @@ do
             local on = (toggle and toggle.Value == true) or flashing
             item.button.Visible = T("MB_Show") and T("MB_" .. spec.id) and (not Library.Toggled or T("MB_Edit"))
             item.button.BackgroundTransparency = O("MB_Transparency") or 0.15
+            item.label.TextTransparency = item.button.BackgroundTransparency
+            item.dot.BackgroundTransparency = item.button.BackgroundTransparency
+            item.stroke.Transparency = item.button.BackgroundTransparency
             item.button.BackgroundColor3 = flashing and Color3.fromRGB(120, 22, 34)
                 or (on and Color3.fromRGB(47, 42, 75) or (isAction and Color3.fromRGB(36, 20, 24) or Color3.fromRGB(28, 31, 43)))
             item.stroke.Color = T("MB_Edit") and Color3.fromRGB(255, 203, 94)
@@ -48036,7 +48057,7 @@ local function showPlayerLabelFallback(plr, o, root, dist)
     local color = T("ESP_Name") and O("ESP_NameCol") or O("ESP_DistCol")
     Visuals.show(o, "playerLabel", root.Position + Vector3.new(0, 3, 0), text, color, O("ESP_TextSize"))
 end
-local function updatePlayer(plr, o, detailBudget)
+local function updatePlayer(plr, o, detailBudget, aimed)
     local char = plr.Character
     if o.character ~= char then o.character, o.lastVis, o.vis = char, 0, false end
     local root = rigRoot(char)
@@ -48052,7 +48073,6 @@ local function updatePlayer(plr, o, detailBudget)
     local isSel = selectedPlayers[plr.Name] == true
     if mode == "Only selected" and not isSel then hideObj(o); return end
     local selected = mode == "Selected highlighted" and isSel
-    local aimed = activeAimTarget() == plr
     local chamColor = aimed and kAimTargetGreen or (selected and O("ESP_SelCol") or nil)
     updateCham(o, char, T("ESP_Cham"), chamColor)
     if T("ESP_Cham") and O("ESP_ChamDepth") ~= "Occluded" and (dist > 1800 or not o.cham) then
@@ -48425,11 +48445,12 @@ local function updateESP()
     end
     local camPos = Camera.CFrame.Position
     local ordered = {}
+    local aimedPlayer = activeAimTarget()
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then
             local r = rigRoot(p.Character)
             table.insert(ordered, { plr = p, d = r and (r.Position - camPos).Magnitude or math.huge,
-                aimed = activeAimTarget() == p })
+                aimed = aimedPlayer == p })
         end
     end
     table.sort(ordered, function(a, b)
@@ -48474,7 +48495,7 @@ local function updateESP()
                     end
                 end
                 detailBudget.crowded = isCrowded
-                local ok, err = pcall(updatePlayer, plr, o, detailBudget)
+                local ok, err = pcall(updatePlayer, plr, o, detailBudget, entry.aimed)
                 if not ok then
                     pcall(hideObj, o)
                     if not espErrors[plr] then
@@ -49325,12 +49346,12 @@ end
  
 local World = { Update = function() end, Debug = function() end, Destroy = function() end }
 ;(function()
-    local vGen = Tabs.World:AddLeftGroupbox("Vehicles", "car")
-    local vTxt = Tabs.World:AddLeftGroupbox("Vehicle text", "type", true)
-    local vCham = Tabs.World:AddLeftGroupbox("Vehicle chams", "sparkles", true)
-    local pGen = Tabs.World:AddRightGroupbox("Money printers", "printer")
-    local pTxt = Tabs.World:AddRightGroupbox("Printer text", "type", true)
-    local pCham = Tabs.World:AddRightGroupbox("Printer chams", "sparkles", true)
+    local vGen = Tabs.Esp:AddLeftGroupbox("Vehicle ESP", "car")
+    local vTxt = Tabs.Esp:AddLeftGroupbox("Vehicle text", "type", true)
+    local vCham = Tabs.Esp:AddLeftGroupbox("Vehicle chams", "sparkles", true)
+    local pGen = Tabs.Esp:AddRightGroupbox("Money printer ESP", "printer")
+    local pTxt = Tabs.Esp:AddRightGroupbox("Printer text", "type", true)
+    local pCham = Tabs.Esp:AddRightGroupbox("Printer chams", "sparkles", true)
 
     vGen:AddToggle("VH_On", { Text = "Vehicle ESP", Default = false })
     vGen:AddButton({ Text = "Open / Close ESP Preview", Func = function()
@@ -50223,13 +50244,18 @@ end)()
         local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 2); rc.Parent = row
         local rs = Instance.new("UIStroke"); rs.Color = BORDER; rs.Thickness = 1; rs.Parent = row
 
+        local view = Instance.new("ViewportFrame")
+        view.Size, view.Position = UDim2.fromOffset(40, 38), UDim2.fromOffset(2, 2)
+        view.BackgroundTransparency, view.BorderSizePixel = 1, 0
+        view.Ambient, view.LightColor, view.Parent = Color3.fromRGB(225, 225, 235), Color3.new(1, 1, 1), row
+
         local lbl = Instance.new("TextLabel")
-        lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(8, 3), UDim2.new(1, -76, 0, 17)
+        lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(46, 3), UDim2.new(1, -114, 0, 17)
         lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.GothamBold, 11, WHITE, Enum.TextXAlignment.Left
         lbl.TextTruncate, lbl.Text, lbl.Parent = Enum.TextTruncate.AtEnd, title, row
 
         local sub = Instance.new("TextLabel")
-        sub.BackgroundTransparency, sub.Position, sub.Size = 1, UDim2.fromOffset(8, 21), UDim2.new(1, -76, 0, 16)
+        sub.BackgroundTransparency, sub.Position, sub.Size = 1, UDim2.fromOffset(46, 21), UDim2.new(1, -114, 0, 16)
         sub.Font, sub.TextSize, sub.TextColor3, sub.TextXAlignment = Enum.Font.Code, 10, MUTED, Enum.TextXAlignment.Left
         sub.TextTruncate, sub.Text, sub.Parent = Enum.TextTruncate.AtEnd, subText, row
 
@@ -50239,7 +50265,7 @@ end)()
         btn.Font, btn.TextSize, btn.TextColor3, btn.Text = Enum.Font.Code, 10, WHITE, "Step TP"
         local bs = Instance.new("UIStroke"); bs.Color = CRIMSON; bs.Thickness = 1; bs.Parent = btn
         btn.Parent = row
-        local data = { frame = row, lbl = lbl, sub = sub, part = part }
+        local data = { frame = row, lbl = lbl, sub = sub, part = part, view = view }
         btn.Activated:Connect(function()
             if data.part and data.part:IsDescendantOf(Workspace) then
                 Config.StartStepTP(data.part.Position, data.lbl.Text, obj)
@@ -50285,6 +50311,7 @@ end)()
                         table.sort(arr, function(a, b) return a.dist < b.dist end)
                         info.empty.Visible = #arr == 0
                         local seen = {}
+                        local previewBudget, now = 3, os.clock()
                         for idx, it in ipairs(arr) do
                             seen[it.obj] = true
                             local row = info.rows[it.obj]
@@ -50297,6 +50324,12 @@ end)()
                             row.lbl.Text = it.title
                             row.sub.Text = subTxt
                             row.frame.LayoutOrder = idx
+                            if not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
+                                previewBudget = previewBudget - 1
+                                local ok, rendered = pcall(Config.RenderModelViewport, row.view, it.obj, nil, 32, { fov = 34, zoom = 1.04 })
+                                row.hasModel = ok and rendered == true
+                                if not row.hasModel then row.nextPreviewAttempt = now + 30 end
+                            end
                         end
                         for obj, row in pairs(info.rows) do
                             if not seen[obj] then pcall(function() row.frame:Destroy() end); info.rows[obj] = nil end
@@ -50335,6 +50368,7 @@ end)()
     gFarm:AddToggle("AF_On", { Text = "Enable Auto Farm (Wait & Grab)", Default = false })
     gFarm:AddToggle("AF_UseStepTP", { Text = "Use Step TP (off = Instant TP)", Default = false })
     gFarm:AddToggle("AF_All", { Text = "Farm ALL ground items (ignore filter)", Default = false })
+    gFarm:AddToggle("AF_AutoStore", { Text = "Store confirmed pickups", Default = false })
     gFarm:AddToggle("AF_CamDown", { Text = "Top-down camera on pickup", Default = true })
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
     gFarm:AddToggle("AF_Return", { Text = "Return to Safe Spot after grab", Default = false })
@@ -50528,18 +50562,22 @@ end)()
 
     local function makeKeepRow(name, display)
         local b = Instance.new("TextButton")
-        b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = UDim2.new(1, -6, 0, 32), "", SURF, 0, false
+        b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = UDim2.new(1, -6, 0, 44), "", SURF, 0, false
         local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 2); c.Parent = b
         local st = Instance.new("UIStroke"); st.Color = BORDER; st.Thickness = 1; st.Parent = b
+        local view = Instance.new("ViewportFrame")
+        view.Size, view.Position = UDim2.fromOffset(40, 40), UDim2.fromOffset(2, 2)
+        view.BackgroundTransparency, view.BorderSizePixel = 1, 0
+        view.Ambient, view.LightColor, view.Parent = Color3.fromRGB(225, 225, 235), Color3.new(1, 1, 1), b
         local lbl = Instance.new("TextLabel")
-        lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(8, 0), UDim2.new(1, -56, 1, 0)
+        lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(46, 0), UDim2.new(1, -94, 1, 0)
         lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.Code, 11, WHITE, Enum.TextXAlignment.Left
         lbl.TextTruncate, lbl.Text, lbl.Parent = Enum.TextTruncate.AtEnd, display, b
         local badge = Instance.new("TextLabel")
         badge.AnchorPoint, badge.Position, badge.Size = Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 0), UDim2.fromOffset(40, 18)
         badge.BorderSizePixel, badge.Font, badge.TextSize = 0, Enum.Font.Code, 9
         badge.Parent = b
-        local row = { btn = b, stroke = st, badge = badge }
+        local row = { btn = b, stroke = st, badge = badge, lbl = lbl, view = view }
         b.Activated:Connect(function()
             keptWeapons[name] = not keptWeapons[name] or nil
             saveKeptToDisk()
@@ -50553,18 +50591,40 @@ end)()
     refreshKeepList = function()
         if not keepList then return end
         local inv = {}
-        for k in pairs(keptWeapons) do inv[k] = k end
+        for k in pairs(keptWeapons) do inv[k] = { display = k } end
+        if not Config.ItemCatalogBuilt then Config.RebuildItemCatalog() end
+        for _, item in pairs(Config.ItemTemplateCache) do
+            if item.Parent and item:IsA("Tool") then
+                inv[item.Name] = { display = toolLabel(item), sample = item }
+            end
+        end
         local bp = LP:FindFirstChildOfClass("Backpack")
-        for _, cont in ipairs({ bp, LP.Character }) do
+        for _, cont in pairs({ bp, LP.Character }) do
             if cont then
                 for _, t in ipairs(cont:GetChildren()) do
-                    if t:IsA("Tool") then inv[t.Name] = toolLabel(t) end
+                    if t:IsA("Tool") then inv[t.Name] = { display = toolLabel(t), sample = t } end
                 end
             end
         end
-        for name, disp in pairs(inv) do
-            if not keepRows[name] then keepRows[name] = makeKeepRow(name, disp) end
-            styleKeepRow(name, keepRows[name])
+        local names = {}
+        for name in pairs(inv) do names[#names + 1] = name end
+        table.sort(names)
+        local previewBudget, now = 8, os.clock()
+        for index, name in ipairs(names) do
+            local item = inv[name]
+            if not keepRows[name] then keepRows[name] = makeKeepRow(name, item.display) end
+            local row = keepRows[name]
+            row.btn.LayoutOrder, row.lbl.Text = index, item.display
+            if item.sample and not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
+                previewBudget = previewBudget - 1
+                local ok, rendered = pcall(Config.RenderModelViewport, row.view, item.sample, nil, 32, { fov = 34, zoom = 1.04 })
+                row.hasModel = ok and rendered == true
+                if not row.hasModel then row.nextPreviewAttempt = now + 30 end
+            end
+            styleKeepRow(name, row)
+        end
+        for name, row in pairs(keepRows) do
+            if not inv[name] then row.btn:Destroy(); keepRows[name] = nil end
         end
     end
 
@@ -50646,6 +50706,13 @@ end)()
 
      
     local function pickupWithOverheadCamera(tool, part)
+        local function inInventory()
+            if not tool or not tool:IsA("Tool") then return false end
+            local backpack = LP:FindFirstChildOfClass("Backpack")
+            local character = LP.Character
+            return (character ~= nil and tool.Parent == character) or (backpack ~= nil and tool.Parent == backpack)
+        end
+        if inInventory() then return tool end
         local cam = Workspace.CurrentCamera
         local prevType, prevCF = cam and cam.CameraType, cam and cam.CFrame
         local height = O("AF_CamHeight") or 8
@@ -50665,6 +50732,7 @@ end)()
 
         task.wait(0.18)
         pcall(function()
+            if Unloaded or not T("AF_On") then return end
             local r2 = rigRoot(LP.Character)
             if r2 and part and part:IsDescendantOf(Workspace) then
                 if type(firetouchinterest) == "function" then
@@ -50678,15 +50746,50 @@ end)()
                 if cd and type(fireclickdetector) == "function" then fireclickdetector(cd) end
             end
         end)
-        task.wait(0.22)
+        local deadline = os.clock() + 2
+        repeat
+            if inInventory() or Unloaded or not T("AF_On") then break end
+            task.wait(0.1)
+        until os.clock() >= deadline
 
         if camConn then camConn:Disconnect() end
-        if T("AF_CamDown") and cam and prevType then
+        if camConn and cam and prevType and Workspace.CurrentCamera == cam then
             pcall(function()
-                cam.CameraType = prevType
-                if prevCF then cam.CFrame = prevCF end
+                if cam.CameraType == Enum.CameraType.Scriptable then
+                    cam.CameraType = prevType
+                    if prevCF then cam.CFrame = prevCF end
+                end
             end)
         end
+        return inInventory() and tool or nil
+    end
+
+    local function storePickedTool(tool)
+        if Unloaded or not T("AF_On") then return false, "farm stopped" end
+        local backpack = LP:FindFirstChildOfClass("Backpack")
+        local character = LP.Character
+        local human = character and character:FindFirstChildOfClass("Humanoid")
+        if not (tool and tool:IsA("Tool") and human and human.Health > 0) then return false, "character unavailable" end
+        if tool.Parent ~= character and (not backpack or tool.Parent ~= backpack) then return false, "item no longer owned" end
+        local stored = LP:FindFirstChild("Stored")
+        local events = svc("ReplicatedStorage"):FindFirstChild("Events")
+        local remote = events and events:FindFirstChild("Store")
+        if not (stored and remote and remote:IsA("RemoteEvent")) then return false, "storage unavailable" end
+        local before = {}
+        for _, item in ipairs(stored:GetChildren()) do before[item] = true end
+        local name = tool.Name
+        local sent = pcall(function() remote:FireServer(tool) end)
+        if not sent then return false, "store request failed" end
+        local deadline = os.clock() + 3
+        repeat
+            if tool.Parent == stored then return true end
+            for _, item in ipairs(stored:GetChildren()) do
+                if not before[item] and item.Name == name then return true end
+            end
+            if Unloaded or not T("AF_On") then break end
+            task.wait(0.1)
+        until os.clock() >= deadline
+        return false, "storage not confirmed"
     end
 
     local function countSelected()
@@ -50699,6 +50802,7 @@ end)()
      
      
     local farmWake = false
+    local failedUntil = setmetatable({}, { __mode = "k" })
     track(Workspace.DescendantAdded:Connect(function(d)
         if not Unloaded and T("AF_On") and d:IsA("Tool") then farmWake = true end
     end))
@@ -50721,7 +50825,7 @@ end)()
                         ensureGroundTracking()
                         local bestTool, bestPart, bestDist = nil, nil, math.huge
                         for tool in pairs(Ground.known) do
-                            if isGroundTool(tool) then
+                            if isGroundTool(tool) and os.clock() >= (failedUntil[tool] or 0) then
                                 local lbl = toolLabel(tool)
                                 if T("AF_All") or selectedFarm[lbl] then
                                     local p = groundPart(tool)
@@ -50736,24 +50840,33 @@ end)()
                         if bestTool and bestPart then
                             local tName = toolLabel(bestTool)
                             setFarmStatus("Farming: " .. tName .. " (" .. math.floor(bestDist) .. " st)", CRIMSON)
+                            local picked = nil
                             if T("AF_UseStepTP") then
-                                local done = false
-                                Config.StartStepTP(bestPart.Position, "Farm: " .. tName, bestTool, function()
-                                    pickupWithOverheadCamera(bestTool, bestPart)
+                                local done, arrived = false, false
+                                local started = Config.StartStepTP(bestPart.Position, "Farm: " .. tName, bestTool, function()
+                                    arrived = true
+                                    local ok, result = pcall(pickupWithOverheadCamera, bestTool, bestPart)
+                                    if ok then picked = result end
                                     done = true
                                 end)
                                 local deadline = os.clock() + 90
-                                while not Unloaded and T("AF_On") and not done and Config.IsStepTPActive() and os.clock() < deadline do
+                                while started and not Unloaded and T("AF_On") and not done and os.clock() < deadline do
+                                    if not arrived and not Config.IsStepTPActive() then break end
                                     task.wait(0.15)
                                 end
                             else
-                                if Config.InstantTPTo then
-                                    Config.InstantTPTo(bestPart.Position, bestTool)
+                                if Config.InstantTPTo and Config.InstantTPTo(bestPart.Position, bestTool) then
+                                    picked = pickupWithOverheadCamera(bestTool, bestPart)
                                 end
-                                pickupWithOverheadCamera(bestTool, bestPart)
                             end
-                             
-                            if not Unloaded and T("AF_On") and T("AF_Return") and Config.GetSafeSpot then
+                            if not picked then
+                                failedUntil[bestTool] = os.clock() + 3
+                                setFarmStatus("Pickup not confirmed: " .. tName, MUTED)
+                            elseif T("AF_AutoStore") and not Unloaded and T("AF_On") then
+                                local stored, why = storePickedTool(picked)
+                                setFarmStatus(stored and ("Stored: " .. tName) or ("Store: " .. tostring(why)), stored and GREEN or MUTED)
+                            end
+                            if picked and not Unloaded and T("AF_On") and T("AF_Return") and Config.GetSafeSpot then
                                 local home = Config.GetSafeSpot()
                                 if home then
                                     setFarmStatus("Returning to Safe Spot...", WHITE)
@@ -52594,6 +52707,23 @@ end)()
                 releaseAdvancedSky()
             end
         elseif fxSky then
+            local sp = SKY_PRESETS[skyName]
+            if sp and not sp.isOff then
+                if fxSky.Parent ~= Lighting then
+                    fxSky:Destroy()
+                    fxSky = Instance.new("Sky")
+                    fxSky.Name = "AusteritySky"
+                    fxSky.Parent = Lighting
+                end
+                for _, ch in ipairs(Lighting:GetChildren()) do
+                    if ch:IsA("Sky") and ch ~= fxSky then
+                        origSkies[ch] = Lighting
+                        ch.Parent = nil
+                    end
+                end
+                fxSky.SkyboxBk, fxSky.SkyboxDn, fxSky.SkyboxFt = sp.bk, sp.dn, sp.ft
+                fxSky.SkyboxLf, fxSky.SkyboxRt, fxSky.SkyboxUp = sp.lf, sp.rt, sp.up
+            end
             fxSky.StarCount = O("VS_Stars") or 3000
         end
     end
@@ -54440,7 +54570,8 @@ local function safe(name, fn)
         notify("Error in " .. name, tostring(err))
     end
 end
-track(RunService.RenderStepped:Connect(function(dt)
+local renderBinding = "AusterityRender_" .. tostring(LP.UserId) .. "_" .. tostring(INIT_GENERATION)
+local function renderFrame(dt)
     if Unloaded then return end
     Camera = Workspace.CurrentCamera
     if not Camera then
@@ -54471,7 +54602,14 @@ track(RunService.RenderStepped:Connect(function(dt)
     safe("world esp", World.Update)
     safe("bullet tracers", updateBullets)
     safe("ground items", updateGround)
-end))
+end
+local renderBound = pcall(function()
+    RunService:BindToRenderStep(renderBinding, Enum.RenderPriority.Camera.Value + 3, renderFrame)
+end)
+if not renderBound then track(RunService.RenderStepped:Connect(renderFrame)) end
+table.insert(Cleanup, function()
+    if renderBound then pcall(function() RunService:UnbindFromRenderStep(renderBinding) end) end
+end)
 local unloadHandle
 local function unload()
     if Unloaded then return end
