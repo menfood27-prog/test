@@ -51850,6 +51850,7 @@ end)()
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
     gFarm:AddToggle("AF_Return", { Text = "Return to Safe Spot after grab", Default = false })
     gFarm:AddLabel("The list shows loaded templates and observed tools. Older saved names remain selectable.", true)
+    gFarm:AddLabel("A shared display name can select multiple tools; use an internal name when shown to narrow the selection.", true)
     local refreshingItems = false
     gFarm:AddButton({ Text = "Refresh loaded item templates", Func = function()
         if refreshingItems then notify("Items", "A refresh is already running"); return end
@@ -52140,19 +52141,25 @@ end)()
     end
 
     local function scanAllGameItems()
-        local samples = {}
+        local samples, namesByLabel = {}, {}
+        local function addSample(label, rawName, sample)
+            if label == "" or not sample then return end
+            local names = namesByLabel[label]
+            if not names then names = {}; namesByLabel[label] = names end
+            local old = names[rawName]
+            if not old or (sample:IsA("Tool") and not old:IsA("Tool")) then names[rawName] = sample end
+            old = samples[label]
+            if not old or (sample:IsA("Tool") and not old:IsA("Tool")) then samples[label] = sample end
+        end
         local function consider(obj)
             if not obj then return end
             if obj:IsA("Tool") then
                 local lbl = toolLabel(obj)
-                if lbl ~= "" and (not samples[lbl] or not samples[lbl]:IsA("Tool")) then
-                    if obj:FindFirstChildWhichIsA("BasePart", true) then
-                        samples[lbl] = obj
-                    else
-                        local tpl = Config.GetItemTemplate(lbl) or Config.GetItemTemplate(obj.Name)
-                        samples[lbl] = tpl or obj
-                    end
+                local sample = obj
+                if not obj:FindFirstChildWhichIsA("BasePart", true) then
+                    sample = Config.GetItemTemplate(lbl) or Config.GetItemTemplate(obj.Name) or obj
                 end
+                addSample(lbl, obj.Name, sample)
             end
         end
         ensureGroundTracking()
@@ -52161,7 +52168,7 @@ end)()
         for _, tpl in pairs(Config.ItemTemplateCache) do
             if tpl and tpl.Parent then
                 local label = toolLabel(tpl)
-                if label ~= "" and (not samples[label] or (tpl:IsA("Tool") and not samples[label]:IsA("Tool"))) then samples[label] = tpl end
+                addSample(label, tpl.Name, tpl)
             end
         end
         for tool in pairs(Ground.known) do consider(tool) end
@@ -52172,6 +52179,15 @@ end)()
             local bp = plr:FindFirstChildOfClass("Backpack")
             if bp then
                 for _, ch in ipairs(bp:GetChildren()) do consider(ch) end
+            end
+        end
+        for label, names in pairs(namesByLabel) do
+            local count = 0
+            for _ in pairs(names) do count += 1 end
+            if count > 1 then
+                for name, sample in pairs(names) do
+                    if name ~= label and not samples[name] then samples[name] = sample end
+                end
             end
         end
         return samples
