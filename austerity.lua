@@ -20038,6 +20038,9 @@ Player text font	Шрифт текста игроков
 Player text outline	Обводка текста игроков
 Minimum text size	Минимальный размер текста
 Crowd spacing (pixels)	Расстояние между подписями (пиксели)
+Client weapon tuning	Настройка оружия на клиенте
+No spread (client)	Без разброса (клиент)
+No recoil (client)	Без отдачи (клиент)
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -49311,6 +49314,90 @@ local function updateBullets()
 end
 
  
+;(function()
+    local group = Tabs.Extras:AddLeftGroupbox("Client weapon tuning", "crosshair")
+    group:AddToggle("WPN_NoSpread", { Text = "No spread (client)", Default = false })
+    group:AddToggle("WPN_NoRecoil", { Text = "No recoil (client)", Default = false })
+    group:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
+
+    local spread = { fields = { "Spread", "MoveSpread", "AirSpread", "Bloom", "BloomMax" }, records = {} }
+    local recoil = { fields = { "Up", "Side", "Shake", "Fov", "Kick", "Rise", "Roll", "Heat" }, records = {} }
+    local sharedModule, shared, nextProbe = nil, nil, 0
+    local function restore(groupState)
+        for key, record in pairs(groupState.records) do
+            pcall(function()
+                if record.target[key] == 0 then record.target[key] = record.original end
+            end)
+        end
+        table.clear(groupState.records)
+        groupState.target = nil
+    end
+    local function apply(groupState, target)
+        if groupState.target ~= target then restore(groupState); groupState.target = target end
+        if not target then return end
+        for _, key in ipairs(groupState.fields) do
+            local value = target[key]
+            if type(value) == "number" and value == value and math.abs(value) < math.huge then
+                local record = groupState.records[key]
+                if not record then
+                    record = { target = target, original = value }
+                    groupState.records[key] = record
+                elseif value ~= 0 then
+                    record.original = value
+                end
+                if value ~= 0 then target[key] = 0 end
+            end
+        end
+    end
+    local function gunShared()
+        local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
+        local module = guns and guns:FindFirstChild("Shared")
+        if not (module and module:IsA("ModuleScript")) then sharedModule, shared = nil, nil; return nil end
+        if module == sharedModule and shared then return shared end
+        if os.clock() < nextProbe then return nil end
+        nextProbe = os.clock() + 5
+        local ok, value = pcall(require, module)
+        if ok and type(value) == "table" and type(value.IsGun) == "function" and type(value.GetConfig) == "function" then
+            sharedModule, shared = module, value
+            return shared
+        end
+        sharedModule, shared = nil, nil
+        return nil
+    end
+    local failureReported = false
+    local elapsed = 0
+    track(RunService.Heartbeat:Connect(function(dt)
+        elapsed = elapsed + dt
+        if elapsed < 0.1 then return end
+        elapsed = 0
+        local ok, err = pcall(function()
+            local useSpread, useRecoil = T("WPN_NoSpread"), T("WPN_NoRecoil")
+            if not (useSpread or useRecoil) then restore(spread); restore(recoil); return end
+            local api = gunShared()
+            local char = LP.Character
+            local tool = char and char:FindFirstChildWhichIsA("Tool")
+            local valid, isGun = false, false
+            if api and tool then valid, isGun = pcall(api.IsGun, tool) end
+            local config
+            if valid and isGun then
+                local got, value = pcall(api.GetConfig, tool.Name)
+                if got and type(value) == "table" then config = value end
+            end
+            apply(spread, useSpread and config or nil)
+            local recoilConfig = config and type(config.Recoil) == "table" and config.Recoil or nil
+            apply(recoil, useRecoil and recoilConfig or nil)
+        end)
+        if not ok and not failureReported then
+            failureReported = true
+            warn("[Austerity] Weapon tuning: " .. tostring(err))
+            notify("Weapon tuning", "Could not apply settings; check console.")
+        elseif ok then
+            failureReported = false
+        end
+    end))
+    table.insert(Cleanup, function() restore(spread); restore(recoil) end)
+end)()
+
 local Ground = { known = {}, items = {}, tracking = false }
 local function groundPart(tool)
     local handle = tool:FindFirstChild("Handle")
