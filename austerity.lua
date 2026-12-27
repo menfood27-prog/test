@@ -20033,6 +20033,7 @@ Selected button size	Размер выбранной кнопки
 Apply size to all buttons	Применить размер ко всем кнопкам
 Arrange visible buttons	Упорядочить видимые кнопки
 Store confirmed pickups	Сохранять подобранные предметы
+Include configured pistols	Подбирать пистолеты из настроек игры
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -47781,6 +47782,10 @@ espBullets:AddToggle("BT_Own", { Text = "My shots", Default = true })
     :AddColorPicker("BT_ColOwn", { Default = Color3.fromRGB(80, 200, 255), Title = "My tracer color" })
 espBullets:AddToggle("BT_Others", { Text = "Other players' shots", Default = true })
     :AddColorPicker("BT_ColOther", { Default = Color3.fromRGB(255, 90, 90), Title = "Other tracer color" })
+espBullets:AddLabel("Shot ownership is estimated from the origin; nearby players can be misclassified.", true)
+espBullets:AddDropdown("BT_Render", { Text = "Tracer rendering", Values = { "2D", "3D" }, Default = 1 })
+espBullets:AddDropdown("BT_Material", { Text = "3D material", Values = { "Neon", "Glass", "ForceField", "Plastic" }, Default = 1 })
+espBullets:AddSlider("BT_Width3D", { Text = "3D width (studs)", Default = 0.08, Min = 0.02, Max = 0.5, Rounding = 2 })
 espBullets:AddSlider("BT_Thick", { Text = "Thickness", Default = 2, Min = 1, Max = 6, Rounding = 0 })
 espBullets:AddSlider("BT_Life", { Text = "Lifetime", Default = 1.5, Min = 0.2, Max = 6, Rounding = 1, Suffix = " s" })
 espBullets:AddToggle("BT_Fade", { Text = "Fade out", Default = true })
@@ -49133,8 +49138,15 @@ end })
 menu:AddButton({ Text = "Unload", Func = function() NeverLose:Unload() end })
 menu:AddLabel("Right Shift toggles the menu. Use the Austerity mobile button on touch devices.")
  
-local BT = { segs = {}, lines = {}, dots = {}, installed = false, failed = false }
+local BT = { segs = {}, lines = {}, dots = {}, installed = false, installing = false, failed = false }
 local BT_CAP = 48
+local function btRemovePart(seg)
+    if seg.part then pcall(function() seg.part:Destroy() end); seg.part = nil end
+end
+table.insert(Cleanup, function()
+    for _, seg in ipairs(BT.segs) do btRemovePart(seg) end
+    table.clear(BT.segs)
+end)
 local function btEnsurePool()
     if not HAS_DRAWING or #BT.lines > 0 then return end
     local ok = pcall(function()
@@ -49151,15 +49163,19 @@ local function btEnsurePool()
 end
 local function btAdd(from, to)
     if typeof(from) ~= "Vector3" or typeof(to) ~= "Vector3" then return end
+    local distance = (to - from).Magnitude
+    if distance ~= distance or distance == math.huge or distance < 0.01 then return end
     local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
     local own = root ~= nil and (from - root.Position).Magnitude < 15
     if own and not T("BT_Own") then return end
     if not own and not T("BT_Others") then return end
     table.insert(BT.segs, { from = from, to = to, t = os.clock(), own = own })
-    while #BT.segs > BT_CAP do table.remove(BT.segs, 1) end
+    while #BT.segs > BT_CAP do btRemovePart(table.remove(BT.segs, 1)) end
 end
 local function ensureEffectsHook()
-    if BT.installed or BT.failed or Unloaded then return end
+    if BT.installed or BT.installing or BT.failed or Unloaded then return end
+    BT.installing = true
+    task.spawn(function()
     local ok, err = pcall(function()
         local guns = game:GetService("ReplicatedStorage"):WaitForChild("Guns", 5)
         local client = guns and guns:FindFirstChild("Client")
@@ -49167,32 +49183,65 @@ local function ensureEffectsHook()
         if not (mod and mod:IsA("ModuleScript")) then error("Guns.Client.Effects not found") end
         local fx = require(mod)
         if type(fx) ~= "table" or type(fx.Tracer) ~= "function" then error("Effects.Tracer missing") end
+        if Unloaded then return end
         local orig = fx.Tracer
-        fx.Tracer = function(from, to, ...)
+        local function hookedTracer(from, to, ...)
             if not Unloaded and T("BT_On") then pcall(btAdd, from, to) end
             return orig(from, to, ...)
         end
-        table.insert(Cleanup, function() pcall(function() fx.Tracer = orig end) end)
+        fx.Tracer = hookedTracer
+        table.insert(Cleanup, function() pcall(function() if fx.Tracer == hookedTracer then fx.Tracer = orig end end) end)
         BT.installed = true
     end)
-    if not ok then
+    BT.installing = false
+    if not ok and not Unloaded then
         BT.failed = true
         notify("Bullet tracers", "Hook failed: " .. tostring(err))
     end
+    end)
 end
 local function updateBullets()
-    if not HAS_DRAWING then return end
     if not T("BT_On") then
         for i = 1, #BT.lines do BT.lines[i].Visible = false; BT.dots[i].Visible = false end
+        for _, seg in ipairs(BT.segs) do btRemovePart(seg) end
+        table.clear(BT.segs)
         return
     end
     ensureEffectsHook()
-    btEnsurePool()
-    local now, life = os.clock(), O("BT_Life")
+    local is3D = O("BT_Render") == "3D"
+    if not is3D and HAS_DRAWING then btEnsurePool() end
+    local now, life = os.clock(), O("BT_Life") or 1.5
     local i = 1
     while i <= #BT.segs do
-        if now - BT.segs[i].t > life then table.remove(BT.segs, i) else i = i + 1 end
+        if now - BT.segs[i].t > life then btRemovePart(table.remove(BT.segs, i)) else i = i + 1 end
     end
+    if is3D then
+        for i = 1, #BT.lines do BT.lines[i].Visible = false; BT.dots[i].Visible = false end
+        local materials = { Neon = Enum.Material.Neon, Glass = Enum.Material.Glass,
+            ForceField = Enum.Material.ForceField, Plastic = Enum.Material.Plastic }
+        local material = materials[O("BT_Material")] or Enum.Material.Neon
+        local width = math.clamp(O("BT_Width3D") or 0.08, 0.02, 0.5)
+        for _, seg in ipairs(BT.segs) do
+            if not seg.part or not seg.part.Parent then
+                local part = Instance.new("Part")
+                part.Name, part.Anchored, part.CanCollide, part.CanTouch, part.CanQuery = "AusterityTracer", true, false, false, false
+                part.CastShadow = false
+                local delta = seg.to - seg.from
+                part.Size = Vector3.new(width, width, delta.Magnitude)
+                part.CFrame = CFrame.lookAt((seg.from + seg.to) * 0.5, seg.to)
+                part.Parent = Workspace
+                seg.part = part
+            end
+            local part = seg.part
+            part.Size = Vector3.new(width, width, (seg.to - seg.from).Magnitude)
+            part.Material = material
+            part.Color = seg.own and O("BT_ColOwn") or O("BT_ColOther")
+            part.Transparency = T("BT_Fade") and math.clamp((now - seg.t) / life, 0, 1) or 0
+        end
+        return
+    end
+    for _, seg in ipairs(BT.segs) do btRemovePart(seg) end
+    if not HAS_DRAWING then return end
     for idx, seg in ipairs(BT.segs) do
         local line, dot = BT.lines[idx], BT.dots[idx]
         if not line then break end
@@ -50368,6 +50417,7 @@ end)()
     gFarm:AddToggle("AF_On", { Text = "Enable Auto Farm (Wait & Grab)", Default = false })
     gFarm:AddToggle("AF_UseStepTP", { Text = "Use Step TP (off = Instant TP)", Default = false })
     gFarm:AddToggle("AF_All", { Text = "Farm ALL ground items (ignore filter)", Default = false })
+    gFarm:AddToggle("AF_Pistols", { Text = "Include configured pistols", Default = false })
     gFarm:AddToggle("AF_AutoStore", { Text = "Store confirmed pickups", Default = false })
     gFarm:AddToggle("AF_CamDown", { Text = "Top-down camera on pickup", Default = true })
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
@@ -50798,6 +50848,32 @@ end)()
         return n
     end
 
+    local pistolModule, pistolConfig, nextPistolProbe
+    local function getPistolConfig()
+        local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
+        local module = guns and guns:FindFirstChild("Config")
+        if not (module and module:IsA("ModuleScript")) then
+            pistolModule, pistolConfig = nil, nil
+            return nil
+        end
+        if module == pistolModule and pistolConfig then return pistolConfig end
+        if nextPistolProbe and os.clock() < nextPistolProbe then return nil end
+        nextPistolProbe = os.clock() + 5
+        local ok, value = pcall(require, module)
+        if ok and type(value) == "table" and type(value.Guns) == "table" then
+            pistolModule, pistolConfig = module, value.Guns
+            return pistolConfig
+        end
+        pistolModule, pistolConfig = nil, nil
+        return nil
+    end
+
+    local function isConfiguredPistol(tool, definitions)
+        if not (tool and definitions) then return false end
+        local definition = definitions[tool.Name] or definitions[toolLabel(tool)]
+        return type(definition) == "table" and definition.Pistol == true
+    end
+
      
      
      
@@ -50817,17 +50893,18 @@ end)()
                  
             else
                 local selCount = countSelected()
-                if not T("AF_All") and selCount == 0 then
+                if not T("AF_All") and not T("AF_Pistols") and selCount == 0 then
                     setFarmStatus("Status: Select at least 1 item below", Color3.fromRGB(255, 195, 55))
                 else
                     local root = rigRoot(LP.Character)
                     if root then
                         ensureGroundTracking()
+                        local pistolDefinitions = T("AF_Pistols") and getPistolConfig() or nil
                         local bestTool, bestPart, bestDist = nil, nil, math.huge
                         for tool in pairs(Ground.known) do
                             if isGroundTool(tool) and os.clock() >= (failedUntil[tool] or 0) then
                                 local lbl = toolLabel(tool)
-                                if T("AF_All") or selectedFarm[lbl] then
+                                if T("AF_All") or selectedFarm[lbl] or isConfiguredPistol(tool, pistolDefinitions) then
                                     local p = groundPart(tool)
                                     if p then
                                         local d = (p.Position - root.Position).Magnitude
@@ -50884,8 +50961,11 @@ end)()
                             end
                         else
                              
-                            local msg = T("AF_All") and "Waiting for ANY item to drop..." or ("Waiting for " .. selCount .. " selected item(s)...")
-                            setFarmStatus("Status: " .. msg, GREEN)
+                            local msg = T("AF_All") and "Waiting for ANY item to drop..."
+                                or (T("AF_Pistols") and not pistolDefinitions and "Pistol definitions unavailable"
+                                or (T("AF_Pistols") and "Waiting for selected items or pistols..."
+                                or ("Waiting for " .. selCount .. " selected item(s)...")))
+                            setFarmStatus("Status: " .. msg, pistolDefinitions == nil and T("AF_Pistols") and MUTED or GREEN)
                         end
                     end
                 end
