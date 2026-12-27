@@ -46679,6 +46679,7 @@ do
     local touchGroup = Tabs.Keybind:AddRightGroupbox("Mobile buttons", "hand")
     local mobileSizes, syncingMobileSize = {}, false
     local syncMobileSize = function() end
+    local placeNewMobileButton = function() return true end
     for _, spec in ipairs(actions) do
         mobileSizes[spec.id] = 54
         local state = { Value = spec.default == true, Kind = "toggle" }
@@ -46693,9 +46694,11 @@ do
     touchGroup:AddButton({ Text = "Add button", Func = function()
         local spec = byTitle[O("MB_Feature")]
         if not spec then return end
+        local alreadyVisible = T("MB_" .. spec.id)
+        local placed = alreadyVisible or placeNewMobileButton(spec)
         Toggles["MB_" .. spec.id]:SetValue(true)
         Toggles.MB_Show:SetValue(true)
-        notify("Mobile buttons", spec.title .. " added")
+        notify("Mobile buttons", placed and (spec.title .. " added") or "No free slot found; use Move buttons to arrange it")
     end })
     touchGroup:AddButton({ Text = "Remove button", Func = function()
         local spec = byTitle[O("MB_Feature")]
@@ -46755,6 +46758,43 @@ do
         }
     end
     for i, spec in ipairs(actions) do positions[spec.id] = defaultPosition(i) end
+    placeNewMobileButton = function(spec)
+        local viewport = Camera and Camera.ViewportSize
+        local width, height = layer.AbsoluteSize.X, layer.AbsoluteSize.Y
+        if width <= 0 or height <= 0 then
+            width, height = viewport and viewport.X or 0, viewport and viewport.Y or 0
+        end
+        if width <= 0 or height <= 0 then return false end
+        local function rect(item, position)
+            local w, h = buttonDimensions(mobileSizes[item.id] or 54)
+            local mx, my = math.min(0.5, w / (2 * width)), math.min(0.5, h / (2 * height))
+            return { x = math.clamp(position.x, mx, 1 - mx) * width,
+                y = math.clamp(position.y, my, 1 - my) * height, w = w, h = h }
+        end
+        local occupied, largest = {}, mobileSizes[spec.id] or 54
+        for _, other in ipairs(actions) do
+            if other ~= spec and T("MB_" .. other.id) and positions[other.id] then
+                occupied[#occupied + 1] = rect(other, positions[other.id])
+                largest = math.max(largest, mobileSizes[other.id] or 54)
+            end
+        end
+        local function free(position)
+            local candidate = rect(spec, position)
+            if candidate.w > width or candidate.h > height then return false end
+            for _, taken in ipairs(occupied) do
+                if math.abs(candidate.x - taken.x) < (candidate.w + taken.w) * 0.5 + 4
+                    and math.abs(candidate.y - taken.y) < (candidate.h + taken.h) * 0.5 + 4 then return false end
+            end
+            return true
+        end
+        local previous = positions[spec.id]
+        if previous and free(previous) then return true end
+        for i = 1, math.min(#actions * 2, 200) do
+            local candidate = defaultPosition(i, spec, largest)
+            if free(candidate) then positions[spec.id] = candidate; return true end
+        end
+        return false
+    end
     if type(readfile) == "function" then
         pcall(function()
             local saved = hs:JSONDecode(readfile(storageFile))
