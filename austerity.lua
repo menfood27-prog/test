@@ -47183,7 +47183,12 @@ aimMain:AddToggle("SA_On", {
     Default = "MB2", Mode = "Always",
     Text = "Silent aim key", SyncToggleState = false,
 })
-aimMain:AddDropdown("SA_Part", { Text = "Target part", Values = { "Head", "HumanoidRootPart", "Torso", "Random", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
+aimMain:AddDropdown("SA_Part", { Text = "Target part", Values = { "Head", "HumanoidRootPart", "Torso", "Random", "Left arm", "Right arm", "Left leg", "Right leg", "Custom groups" }, Default = 1 })
+aimMain:AddLabel("Custom groups select the closest eligible part to the crosshair.", true)
+aimMain:AddToggle("SA_CustomHead", { Text = "Custom: head", Default = true })
+aimMain:AddToggle("SA_CustomTorso", { Text = "Custom: torso", Default = true })
+aimMain:AddToggle("SA_CustomArms", { Text = "Custom: arms", Default = true })
+aimMain:AddToggle("SA_CustomLegs", { Text = "Custom: legs", Default = true })
 aimMain:AddDropdown("SA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
 aimMain:AddDropdown("SA_Targets", { Text = "Silent aim targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
 aimMain:AddSlider("SA_Chance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = "%" })
@@ -47285,6 +47290,21 @@ local AIM_LIMBS = {
     ["Left arm"] = { "LeftUpperArm", "Left Arm", "LeftArm" }, ["Right arm"] = { "RightUpperArm", "Right Arm", "RightArm" },
     ["Left leg"] = { "LeftUpperLeg", "Left Leg" }, ["Right leg"] = { "RightUpperLeg", "Right Leg" },
 }
+local function aimPartNames(prefix)
+    local names = {}
+    if T(prefix .. "_CustomHead") then names[#names + 1] = "Head" end
+    if T(prefix .. "_CustomTorso") then names[#names + 1] = "Torso" end
+    if T(prefix .. "_CustomArms") then names[#names + 1] = "Left arm"; names[#names + 1] = "Right arm" end
+    if T(prefix .. "_CustomLegs") then names[#names + 1] = "Left leg"; names[#names + 1] = "Right leg" end
+    return names
+end
+local function namedAimPart(char, name)
+    local part
+    if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    elseif AIM_LIMBS[name] then for _, limb in ipairs(AIM_LIMBS[name]) do part = char:FindFirstChild(limb); if part then break end end
+    else part = char:FindFirstChild(name) end
+    if part and part:IsA("BasePart") then return part end
+end
 local function partFor(char)
     local name = O("SA_Part")
     if name == "Random" then
@@ -47300,11 +47320,7 @@ local function partFor(char)
         randomParts[char] = chosen
         return chosen
     end
-    local part
-    if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-    elseif AIM_LIMBS[name] then for _, limb in ipairs(AIM_LIMBS[name]) do part = char:FindFirstChild(limb); if part then break end end
-    else part = char:FindFirstChild(name) end
-    if part and part:IsA("BasePart") then return part end
+    return namedAimPart(char, name)
 end
 local hooksInstalled = false
 local function evaluate(candidate, origin, ignoreFov)
@@ -47329,6 +47345,26 @@ local function evaluate(candidate, origin, ignoreFov)
     if not dummy and not hp then return nil, "no Humanoid/health (custom character? set Config.GetHealth)" end
     if hp and hp <= 0 then return nil, "dead" end
     if T("SA_FF") and char:FindFirstChildOfClass("ForceField") then return nil, "forcefield" end
+    if O("SA_Part") == "Custom groups" then
+        local best, bestPoint, bestDistance
+        for _, name in ipairs(aimPartNames("SA")) do
+            local candidatePart = namedAimPart(char, name)
+            if candidatePart then
+                local point, onScreen = Camera:WorldToViewportPoint(candidatePart.Position)
+                if onScreen and point.Z > 0 then
+                    local screen = Vector2.new(point.X, point.Y)
+                    local distance = (screen - origin).Magnitude
+                    if (not T("SA_FovOn") or ignoreFov or distance <= O("SA_FovSize"))
+                        and (not T("SA_Wall") or lineClear(candidatePart, char))
+                        and (not bestDistance or distance < bestDistance) then
+                        best, bestPoint, bestDistance = candidatePart, screen, distance
+                    end
+                end
+            end
+        end
+        if best then return best, bestPoint end
+        return nil, "no eligible custom body part"
+    end
     local part = partFor(char)
     if not part then return nil, "target part '" .. tostring(O("SA_Part")) .. "' not found in character" end
     local sp, on = Camera:WorldToViewportPoint(part.Position)
@@ -47626,7 +47662,12 @@ do
     settings:AddDropdown("AA_Targets", { Text = "Aim targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     settings:AddLabel("On mobile, aim uses the camera centre regardless of the selected type.")
     settings:AddDropdown("AA_Activation", { Text = "Activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
-    settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
+    settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible", "Left arm", "Right arm", "Left leg", "Right leg", "Custom groups" }, Default = 1 })
+    settings:AddLabel("Custom groups select the closest eligible part to the crosshair.", true)
+    settings:AddToggle("AA_CustomHead", { Text = "Custom: head", Default = true })
+    settings:AddToggle("AA_CustomTorso", { Text = "Custom: torso", Default = true })
+    settings:AddToggle("AA_CustomArms", { Text = "Custom: arms", Default = true })
+    settings:AddToggle("AA_CustomLegs", { Text = "Custom: legs", Default = true })
     settings:AddDropdown("AA_Mode", { Text = "Target selection", Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Smart" }, Default = 1 })
     settings:AddSlider("AA_Fov", { Text = "FOV radius", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
     settings:AddToggle("AA_ShowFov", { Text = "Show FOV circle", Default = true })
@@ -47743,13 +47784,6 @@ do
         ["Left arm"] = { "Left arm" }, ["Right arm"] = { "Right arm" },
         ["Left leg"] = { "Left leg" }, ["Right leg"] = { "Right leg" },
     }
-    local function namedPart(char, name)
-        local part
-        if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-        elseif AIM_LIMBS[name] then for _, limb in ipairs(AIM_LIMBS[name]) do part = char:FindFirstChild(limb); if part then break end end
-        else part = char:FindFirstChild(name) end
-        if part and part:IsA("BasePart") then return part end
-    end
     function aimAssist.Hide()
         AimUI.ring("AA", false)
         aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = nil, nil, nil, nil
@@ -47772,12 +47806,12 @@ do
         if (not dummy and not health) or (health and health <= 0) then return end
         if T("AA_Forcefield") and char:FindFirstChildOfClass("ForceField") then return end
         local setting = O("AA_Part")
-        local names = PART_SETS[setting] or PART_SETS.Head
-        local nearest = setting == "Nearest to crosshair"
+        local names = setting == "Custom groups" and aimPartNames("AA") or PART_SETS[setting] or PART_SETS.Head
+        local nearest = setting == "Nearest to crosshair" or setting == "Custom groups"
         local wall = T("AA_Wall")
         local bestPart, bestDist
         for i = 1, #names do
-            local part = namedPart(char, names[i])
+            local part = namedAimPart(char, names[i])
             if part then
                 local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
                 if onScreen and screen.Z > 0 then
