@@ -52788,7 +52788,8 @@ end)()
         if not tiltedRoot then return end
         local old = tiltedRoot
         tiltedRoot = nil
-        if old ~= root or not root or not root.Parent or not hum or hum.Health <= 0 or hum.Sit or T("MV_Fly") or T("FL_CharFly") then return end
+        if old ~= root or not root or not root.Parent or root.Anchored or not hum or hum.Health <= 0 or hum.Sit or hum.SeatPart or T("MV_Fly") or T("FL_CharFly")
+            or (Config.IsBodyMotionActive and Config.IsBodyMotionActive()) then return end
         local look = root.CFrame.LookVector
         local flat = Vector3.new(look.X, 0, look.Z)
         if flat.Magnitude > 0.001 then root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit) end
