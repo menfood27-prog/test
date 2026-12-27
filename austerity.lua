@@ -48219,7 +48219,7 @@ local function screenBounds(char, root, useModelBounds)
     local cx = (top.X + bottom.X) * 0.5
     return cx - width * 0.5, math.min(top.Y, bottom.Y), width, height
 end
-local player_uses_gui = UIS.TouchEnabled
+local player_uses_gui = UIS.TouchEnabled or not HAS_DRAWING
 local player_drawing_available = player_uses_gui or HAS_DRAWING
 local espMain = Tabs.Esp:AddLeftGroupbox("Advanced ESP", "eye")
 local espDraw = Tabs.Esp:AddLeftGroupbox("Advanced Drawings", "square")
@@ -48370,6 +48370,8 @@ espBullets:AddToggle("BT_Others", { Text = "Other players' shots", Default = tru
     :AddColorPicker("BT_ColOther", { Default = Color3.fromRGB(255, 90, 90), Title = "Other tracer color" })
 espBullets:AddLabel("Shot ownership is estimated from the origin; nearby players can be misclassified.", true)
 espBullets:AddDropdown("BT_Render", { Text = "Tracer rendering", Values = { "2D", "3D" }, Default = 1 })
+espBullets:AddToggle("BT_AlwaysOnTop", { Text = "3D tracers through walls", Default = false })
+espBullets:AddLabel("2D tracers are always on top; 3D through-walls uses the remaining highlight budget.", true)
 espBullets:AddDropdown("BT_Material", { Text = "3D material", Values = { "Neon", "Glass", "ForceField", "Plastic" }, Default = 1 })
 espBullets:AddSlider("BT_Width3D", { Text = "3D width (studs)", Default = 0.08, Min = 0.02, Max = 0.5, Rounding = 2 })
 espBullets:AddSlider("BT_Thick", { Text = "Thickness", Default = 2, Min = 1, Max = 6, Rounding = 0 })
@@ -48495,7 +48497,11 @@ local constructing
 local function draw(class, props)
     local d = player_uses_gui and create_player_drawing(class) or Drawing.new(class)
     if constructing then table.insert(constructing, d) end
-    for k, v in pairs(props) do d[k] = v end
+    local ok, err = pcall(function() for k, v in pairs(props) do d[k] = v end end)
+    if not ok then
+        pcall(function() d:Remove() end)
+        error(err, 0)
+    end
     return d
 end
 local ESPObjects = {}
@@ -49814,28 +49820,34 @@ end })
 menu:AddButton({ Text = "Unload", Func = function() NeverLose:Unload() end })
 menu:AddLabel("Right Shift toggles the menu. Use the Austerity mobile button on touch devices.")
  
-local BT = { segs = {}, lines = {}, dots = {}, installed = false, installing = false, failed = false, nextProbe = 0 }
+local BT = { segs = {}, lines = {}, dots = {}, installed = false, installing = false, failed = false, nextProbe = 0, nextPoolProbe = 0 }
 local BT_CAP = 48
 local function btRemovePart(seg)
+    HLB.release(seg, "highlight")
     if seg.part then pcall(function() seg.part:Destroy() end); seg.part = nil end
 end
 table.insert(Cleanup, function()
     for _, seg in ipairs(BT.segs) do btRemovePart(seg) end
     table.clear(BT.segs)
 end)
+local function btClearPool()
+    for _, line in ipairs(BT.lines) do pcall(function() line:Remove() end) end
+    for _, dot in ipairs(BT.dots) do pcall(function() dot:Remove() end) end
+    table.clear(BT.lines); table.clear(BT.dots)
+end
+table.insert(Cleanup, btClearPool)
 local function btEnsurePool()
-    if not HAS_DRAWING or #BT.lines > 0 then return end
+    if not player_drawing_available or #BT.lines > 0 or os.clock() < BT.nextPoolProbe then return end
     local ok = pcall(function()
         for i = 1, BT_CAP do
             BT.lines[i] = draw("Line", { Visible = false, Thickness = 1 })
             BT.dots[i] = draw("Circle", { Visible = false, Filled = true, NumSides = 16, Radius = 3 })
         end
     end)
-    if not ok then BT.lines, BT.dots = {}, {} end
-    table.insert(Cleanup, function()
-        for _, l in ipairs(BT.lines) do pcall(function() l:Remove() end) end
-        for _, d in ipairs(BT.dots) do pcall(function() d:Remove() end) end
-    end)
+    if not ok then
+        btClearPool()
+        BT.nextPoolProbe = os.clock() + 5
+    end
 end
 local function btAdd(from, to)
     if typeof(from) ~= "Vector3" or typeof(to) ~= "Vector3" then return end
@@ -49886,7 +49898,7 @@ local function updateBullets()
     end
     ensureEffectsHook()
     local is3D = O("BT_Render") == "3D"
-    if not is3D and HAS_DRAWING then btEnsurePool() end
+    if not is3D and player_drawing_available then btEnsurePool() end
     local now, life = os.clock(), O("BT_Life") or 1.5
     local i = 1
     while i <= #BT.segs do
@@ -49914,11 +49926,21 @@ local function updateBullets()
             part.Material = material
             part.Color = seg.own and O("BT_ColOwn") or O("BT_ColOther")
             part.Transparency = T("BT_Fade") and math.clamp((now - seg.t) / life, 0, 1) or 0
+            if T("BT_AlwaysOnTop") then
+                local highlight = HLB.acquire(seg, "highlight")
+                if highlight then
+                    highlight.Adornee, highlight.DepthMode = part, Enum.HighlightDepthMode.AlwaysOnTop
+                    highlight.FillColor, highlight.FillTransparency = part.Color, part.Transparency
+                    highlight.OutlineTransparency, highlight.Enabled = 1, true
+                end
+            else
+                HLB.release(seg, "highlight")
+            end
         end
         return
     end
     for _, seg in ipairs(BT.segs) do btRemovePart(seg) end
-    if not HAS_DRAWING then return end
+    if not player_drawing_available then return end
     for idx, seg in ipairs(BT.segs) do
         local line, dot = BT.lines[idx], BT.dots[idx]
         if not line then break end
