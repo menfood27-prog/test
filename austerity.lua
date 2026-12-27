@@ -52579,7 +52579,9 @@ end)()
     gMove:AddSlider("EX_PitchAngle", { Text = "Vertical angle", Default = 45, Min = 0, Max = 80, Rounding = 0, Suffix = " deg" })
     gMove:AddSlider("EX_PitchSpeed", { Text = "Vertical spin speed", Default = 120, Min = 0, Max = 720, Rounding = 0, Suffix = " deg/s" })
     gMove:AddLabel("Changes local body orientation only; it does not block hits. Server replication and hit validation are unverified.", true)
-    gMove:AddButton({ Text = "Diagnose local body rotation (2 s)", Func = function() startSpinDiagnostic() end })
+    gMove:AddSlider("EX_SpinDiagSeconds", { Text = "Diagnostic duration", Default = 5, Min = 2, Max = 20, Rounding = 0, Suffix = " s" })
+    gMove:AddButton({ Text = "Diagnose local rotation and health", Func = function() startSpinDiagnostic() end })
+    gMove:AddLabel("Health decreases are recorded without identifying the cause; this does not verify server hitboxes.", true)
     gMove:AddToggle("EX_HitSound", { Text = "Hitmarker sound on target hit", Default = true })
 
      
@@ -52737,11 +52739,12 @@ end)()
         local report = spinDiagnostic
         if not report then return end
         spinDiagnostic = nil
-        local message = string.format("reason=%s; mode=%s; root=%s; samples=%d; writes=%d; max local look change=%.1f deg; off=%d; AutoRotate=%d; anchored=%d; seated=%d; flight=%d; movement=%d",
+        local message = string.format("reason=%s; mode=%s; root=%s; samples=%d; writes=%d; max local look change=%.1f deg; off=%d; AutoRotate=%d; anchored=%d; seated=%d; flight=%d; movement=%d; health_start=%s; health_end=%s; health_lost=%.1f; health_drops=%d",
             reason, report.mode, report.rootName, report.samples, report.writes, report.maxChange,
-            report.offSamples, report.autoRotateSamples, report.anchoredSamples, report.seatedSamples, report.flightSamples, report.movementSamples)
+            report.offSamples, report.autoRotateSamples, report.anchoredSamples, report.seatedSamples, report.flightSamples, report.movementSamples,
+            tostring(report.initialHealth), tostring(report.lastHealth), report.healthLost, report.healthDrops)
         print("[Austerity Anti-Aim diagnostic] " .. message)
-        notify("Anti-Aim diagnostic", string.format("Local samples %d, writes %d, max step %.1f deg. Details in console; server hits not measured.", report.samples, report.writes, report.maxChange))
+        notify("Anti-Aim diagnostic", string.format("Writes %d, health lost %.1f (any cause). Details in console; server hits not measured.", report.writes, report.healthLost))
     end
     startSpinDiagnostic = function()
         if spinDiagnostic then notify("Anti-Aim diagnostic", "A report is already running"); return end
@@ -52749,10 +52752,16 @@ end)()
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = rigRoot(char)
         if not (char and hum and root) then notify("Anti-Aim diagnostic", "Character or root unavailable"); return end
+        local duration = tonumber(O("EX_SpinDiagSeconds")) or 5
+        if duration ~= duration or math.abs(duration) == math.huge then duration = 5 end
+        duration = math.clamp(duration, 2, 20)
+        local health = hum.Health
+        if type(health) ~= "number" or health ~= health or math.abs(health) == math.huge then health = nil end
         spinDiagnostic = { character = char, humanoid = hum, root = root, rootName = root.Name,
-            mode = tostring(O("EX_SpinYaw") or "Spin"), started = os.clock(), samples = 0, writes = 0,
-            maxChange = 0, offSamples = 0, autoRotateSamples = 0, anchoredSamples = 0, seatedSamples = 0, flightSamples = 0, movementSamples = 0 }
-        notify("Anti-Aim diagnostic", T("EX_Spin") and "Recording local rotation for 2 seconds" or "Spinbot is off; recording local state for 2 seconds")
+            mode = tostring(O("EX_SpinYaw") or "Spin"), started = os.clock(), duration = duration, samples = 0, writes = 0,
+            maxChange = 0, offSamples = 0, autoRotateSamples = 0, anchoredSamples = 0, seatedSamples = 0, flightSamples = 0, movementSamples = 0,
+            initialHealth = health, lastHealth = health, healthLost = 0, healthDrops = 0 }
+        notify("Anti-Aim diagnostic", T("EX_Spin") and ("Recording local rotation and health for " .. duration .. " seconds") or "Spinbot is off; recording local state")
     end
     local function sampleSpinDiagnostic(char, hum, root)
         local report = spinDiagnostic
@@ -52776,7 +52785,17 @@ end)()
         if hum.Sit or hum.SeatPart then report.seatedSamples += 1 end
         if T("MV_Fly") or T("FL_CharFly") then report.flightSamples += 1 end
         if Config.IsBodyMotionActive and Config.IsBodyMotionActive() then report.movementSamples += 1 end
-        if os.clock() - report.started >= 2 then finishSpinDiagnostic("complete") end
+        local health = hum.Health
+        if type(health) == "number" and health == health and math.abs(health) < math.huge then
+            if report.lastHealth and health < report.lastHealth then
+                report.healthLost += report.lastHealth - health
+                report.healthDrops += 1
+            end
+            report.lastHealth = health
+        else
+            report.lastHealth = nil
+        end
+        if os.clock() - report.started >= report.duration then finishSpinDiagnostic("complete") end
     end
     local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval)
         local offset = yawMode == "Backward" and 180 or (yawMode == "Jitter" and (math.floor(now / jitterInterval) % 2 == 0 and 90 or -90) or yaw)
