@@ -48949,12 +48949,12 @@ local function makeRow(plr)
     local btn = Instance.new("TextButton")
     btn.Size = IS_MOBILE and UDim2.new(1 / 3, -6, 0, 36) or UDim2.fromOffset(44, 30)
     btn.Position = IS_MOBILE and UDim2.new(2 / 3, 2, 0, 48) or UDim2.new(1, -48, 0.5, -15)
-    btn.BackgroundColor3 = Color3.fromRGB(170, 170, 175)
+    btn.BackgroundColor3 = Color3.fromRGB(31, 82, 148)
     btn.BorderSizePixel = 0
     btn.Text = "TP"
-    btn.Font = Enum.Font.Code
+    btn.Font = Enum.Font.GothamBold
     btn.TextSize = 14
-    btn.TextColor3 = Color3.new(0, 0, 0)
+    btn.TextColor3 = Color3.new(1, 1, 1)
     btn.AutoButtonColor = true
     btn.Parent = row
     local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 4); bc.Parent = btn
@@ -51104,6 +51104,7 @@ end)()
         local prevType, prevCF = cam and cam.CameraType, cam and cam.CFrame
         local height = O("AF_CamHeight") or 8
         local camConn, cameraChanged = nil, false
+        local attempted = false
 
         local ok, err = pcall(function()
             if T("AF_CamDown") and cam then
@@ -51124,6 +51125,7 @@ end)()
                 local r2 = rigRoot(LP.Character)
                 if r2 and part and part:IsDescendantOf(Workspace) then
                     if type(firetouchinterest) == "function" then
+                        attempted = true
                         pcall(function()
                             firetouchinterest(r2, part, 0)
                             task.wait(0.08)
@@ -51131,9 +51133,9 @@ end)()
                         end)
                     end
                     local prompt = tool:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+                    if prompt and type(fireproximityprompt) == "function" then attempted = true; pcall(fireproximityprompt, prompt) end
                     local cd = tool:FindFirstChildWhichIsA("ClickDetector", true)
-                    if cd and type(fireclickdetector) == "function" then pcall(fireclickdetector, cd) end
+                    if cd and type(fireclickdetector) == "function" then attempted = true; pcall(fireclickdetector, cd) end
                 end
             end
             local deadline = os.clock() + 2
@@ -51152,8 +51154,10 @@ end)()
                 end
             end)
         end
-        if not ok then warn("[Austerity] Pickup: " .. tostring(err)); return nil end
-        return inInventory() and tool or nil
+        if not ok then warn("[Austerity] Pickup: " .. tostring(err)); return nil, "pickup error" end
+        if inInventory() then return tool end
+        if not attempted then return nil, "no supported pickup interaction" end
+        return nil, "pickup not confirmed"
     end
 
     local function storePickedTool(tool)
@@ -51221,6 +51225,7 @@ end)()
      
     local farmWake = false
     local failedUntil = setmetatable({}, { __mode = "k" })
+    local lastFarmFailure, lastFarmFailureUntil = nil, 0
     track(Workspace.DescendantAdded:Connect(function(d)
         if not Unloaded and T("AF_On") and d:IsA("Tool") then farmWake = true end
     end))
@@ -51242,15 +51247,20 @@ end)()
                     if root then
                         ensureGroundTracking()
                         local pistolDefinitions = T("AF_Pistols") and getPistolConfig() or nil
-                        local bestTool, bestPart, bestDist = nil, nil, math.huge
+                        local bestTool, bestPart, bestDist, blockedOwner = nil, nil, math.huge, false
                         for tool in pairs(Ground.known) do
                             if isGroundTool(tool) and os.clock() >= (failedUntil[tool] or 0) then
                                 local lbl = toolLabel(tool)
                                 if T("AF_All") or selectedFarm[lbl] or isConfiguredPistol(tool, pistolDefinitions) then
-                                    local p = groundPart(tool)
-                                    if p then
-                                        local d = (p.Position - root.Position).Magnitude
-                                        if d < bestDist then bestTool, bestPart, bestDist = tool, p, d end
+                                    local owner = tool:GetAttribute("OwnerOnly")
+                                    if type(owner) == "number" and owner ~= LP.UserId then
+                                        blockedOwner = true
+                                    else
+                                        local p = groundPart(tool)
+                                        if p then
+                                            local d = (p.Position - root.Position).Magnitude
+                                            if d < bestDist then bestTool, bestPart, bestDist = tool, p, d end
+                                        end
                                     end
                                 end
                             end
@@ -51259,13 +51269,13 @@ end)()
                         if bestTool and bestPart then
                             local tName = toolLabel(bestTool)
                             setFarmStatus("Farming: " .. tName .. " (" .. math.floor(bestDist) .. " st)", CRIMSON)
-                            local picked = nil
+                            local picked, pickupReason = nil, nil
                             if T("AF_UseStepTP") then
                                 local done, arrived = false, false
                                 local started, jobId = Config.StartStepTP(bestPart.Position, "Farm: " .. tName, bestTool, function()
                                     arrived = true
-                                    local ok, result = pcall(pickupWithOverheadCamera, bestTool, bestPart)
-                                    if ok then picked = result end
+                                    local ok, result, why = pcall(pickupWithOverheadCamera, bestTool, bestPart)
+                                    if ok then picked, pickupReason = result, why else pickupReason = "pickup error" end
                                     done = true
                                 end)
                                 local deadline = os.clock() + 90
@@ -51276,12 +51286,14 @@ end)()
                                 if started and not done and not arrived then Config.StopStepTPJob(jobId) end
                             else
                                 if Config.InstantTPTo and Config.InstantTPTo(bestPart.Position, bestTool) then
-                                    picked = pickupWithOverheadCamera(bestTool, bestPart)
+                                    picked, pickupReason = pickupWithOverheadCamera(bestTool, bestPart)
                                 end
                             end
                             if not picked then
                                 failedUntil[bestTool] = os.clock() + 3
-                                setFarmStatus("Pickup not confirmed: " .. tName, MUTED)
+                                lastFarmFailure = tName .. ": " .. (pickupReason or "pickup not confirmed")
+                                lastFarmFailureUntil = os.clock() + 3
+                                setFarmStatus(lastFarmFailure, MUTED)
                             elseif T("AF_AutoStore") and not Unloaded and T("AF_On") then
                                 local stored, why = storePickedTool(picked)
                                 setFarmStatus(stored and ("Stored: " .. tName) or ("Store: " .. tostring(why)), stored and GREEN or MUTED)
@@ -51303,12 +51315,17 @@ end)()
                                 end
                             end
                         else
-                             
+                            if lastFarmFailure and os.clock() < lastFarmFailureUntil then
+                                setFarmStatus(lastFarmFailure, MUTED)
+                            elseif blockedOwner then
+                                setFarmStatus("Status: matching item is owner-only", MUTED)
+                            else
                             local msg = T("AF_All") and "Waiting for ANY item to drop..."
                                 or (T("AF_Pistols") and not pistolDefinitions and "Pistol definitions unavailable"
                                 or (T("AF_Pistols") and "Waiting for selected items or pistols..."
                                 or ("Waiting for " .. selCount .. " selected item(s)...")))
                             setFarmStatus("Status: " .. msg, pistolDefinitions == nil and T("AF_Pistols") and MUTED or GREEN)
+                            end
                         end
                     end
                 end
