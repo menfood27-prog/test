@@ -49949,12 +49949,18 @@ end)()
     local group = Tabs.Assist:AddRightGroupbox("Triggerbot", "target")
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
-    group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs" }, Default = 1 })
+    group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs", "Custom" }, Default = 1 })
+    group:AddLabel("Custom body-part selection:")
+    group:AddToggle("TB_Head", { Text = "Trigger head", Default = true })
+    group:AddToggle("TB_Torso", { Text = "Trigger torso", Default = true })
+    group:AddToggle("TB_Arms", { Text = "Trigger arms", Default = true })
+    group:AddToggle("TB_Legs", { Text = "Trigger legs", Default = true })
     group:AddDropdown("TB_Activation", { Text = "Trigger activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
     group:AddToggle("TB_Team", { Text = "Trigger team check", Default = true })
     group:AddToggle("TB_SelectedOnly", { Text = "Selected player only", Default = false })
     group:AddSlider("TB_Reaction", { Text = "Reaction time", Default = 0.1, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
+    group:AddSlider("TB_ShotChance", { Text = "Chance to shoot", Default = 100, Min = 0, Max = 100, Rounding = 0, Suffix = "%" })
     group:AddSlider("TB_Distance", { Text = "Maximum trigger distance", Default = 300, Min = 10, Max = 1000, Rounding = 0 })
     group:AddLabel("Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Keybind.", true)
     group:AddLabel("Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.", true)
@@ -50083,9 +50089,18 @@ end)()
         local mode = O("TB_Part") or "All"
         if mode == "All" then return true end
         local name = part.Name
-        if mode == "Head" then return name == "Head" end
-        if mode == "Torso" then return name == "Torso" or name == "UpperTorso" or name == "LowerTorso" or name == "HumanoidRootPart" end
-        return name:find("Arm", 1, true) ~= nil or name:find("Leg", 1, true) ~= nil or name:find("Hand", 1, true) ~= nil or name:find("Foot", 1, true) ~= nil
+        local head = name == "Head"
+        local torso = name == "Torso" or name == "UpperTorso" or name == "LowerTorso" or name == "HumanoidRootPart"
+        local arms = name:find("Arm", 1, true) ~= nil or name:find("Hand", 1, true) ~= nil
+        local legs = name:find("Leg", 1, true) ~= nil or name:find("Foot", 1, true) ~= nil
+        if mode == "Head" then return head end
+        if mode == "Torso" then return torso end
+        if mode == "Limbs" then return arms or legs end
+        if mode == "Custom" then
+            return (head and T("TB_Head")) or (torso and T("TB_Torso"))
+                or (arms and T("TB_Arms")) or (legs and T("TB_Legs"))
+        end
+        return false
     end
     local function otherTeam(player)
         local theirs, ours = Config.GetPlayerStats(player), Config.GetPlayerStats(LP)
@@ -50200,6 +50215,11 @@ end)()
         if target ~= hit then target, targetSince = hit, now; return end
         if held or now < nextShot or now - targetSince < (O("TB_Reaction") or 0.1) then return end
         if not canRun() or equippedGun() ~= tool or targetUnderCursor() ~= target then target, targetSince = nil, 0; return end
+        local chance = math.clamp(tonumber(O("TB_ShotChance")) or 100, 0, 100)
+        if math.random(100) > chance then
+            nextShot = now + (O("TB_Interval") or 0.25)
+            return
+        end
         if touchMode() then
             local accepted = touchShot(tool)
             nextShot = now + (accepted and (O("TB_Interval") or 0.25) or 0.25)
