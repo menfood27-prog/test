@@ -56471,6 +56471,8 @@ end)()
         end
     end))
 end)()
+do
+(function()
 local errored = {}
 local function safe(name, fn)
     local ok, err = pcall(fn)
@@ -56564,6 +56566,8 @@ if Remote.current() then
         warn("[Austerity] Config autoload: " .. tostring(err))
         notify("Config", "Auto-load failed; see the console")
     end
+end
+end)()
 end
 Startup.rollback = nil
 Startup.finish()
