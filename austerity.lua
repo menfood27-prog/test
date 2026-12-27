@@ -49363,7 +49363,7 @@ end })
 menu:AddButton({ Text = "Unload", Func = function() NeverLose:Unload() end })
 menu:AddLabel("Right Shift toggles the menu. Use the Austerity mobile button on touch devices.")
  
-local BT = { segs = {}, lines = {}, dots = {}, installed = false, installing = false, failed = false }
+local BT = { segs = {}, lines = {}, dots = {}, installed = false, installing = false, failed = false, nextProbe = 0 }
 local BT_CAP = 48
 local function btRemovePart(seg)
     if seg.part then pcall(function() seg.part:Destroy() end); seg.part = nil end
@@ -49398,7 +49398,7 @@ local function btAdd(from, to)
     while #BT.segs > BT_CAP do btRemovePart(table.remove(BT.segs, 1)) end
 end
 local function ensureEffectsHook()
-    if BT.installed or BT.installing or BT.failed or Unloaded then return end
+    if BT.installed or BT.installing or Unloaded or os.clock() < BT.nextProbe then return end
     BT.installing = true
     task.spawn(function()
     local ok, err = pcall(function()
@@ -49416,12 +49416,13 @@ local function ensureEffectsHook()
         end
         fx.Tracer = hookedTracer
         table.insert(Cleanup, function() pcall(function() if fx.Tracer == hookedTracer then fx.Tracer = orig end end) end)
-        BT.installed = true
+        BT.installed, BT.failed = true, false
     end)
     BT.installing = false
     if not ok and not Unloaded then
+        BT.nextProbe = os.clock() + 10
+        if not BT.failed then notify("Bullet tracers", "Hook unavailable; retrying: " .. tostring(err)) end
         BT.failed = true
-        notify("Bullet tracers", "Hook failed: " .. tostring(err))
     end
     end)
 end
@@ -50721,7 +50722,7 @@ end)()
 
                 if dist <= step then
                     activeJob.hopCur = activeJob.hopsTotal
-                    pivotSafe(safeGoal)
+                    if not pivotSafe(safeGoal) then stopStepTP("Character unavailable"); return end
                     activeJob = nil
                     if onDone then pcall(onDone, true) else notify("Step TP", "Arrived: " .. (label or "Target")) end
                     return
@@ -50729,7 +50730,7 @@ end)()
                     activeJob.hopCur = activeJob.hopCur + 1
                     local hopPos = curRoot.Position + delta.Unit * step
                     local safeHop = resolveWallSafePos(curRoot.Position, hopPos, nil)
-                    pivotSafe(safeHop)
+                    if not pivotSafe(safeHop) then stopStepTP("Character unavailable"); return end
                     activeJob.nextAt = os.clock() + delayS
                     while not Unloaded and activeJob and activeJob.id == myId and os.clock() < activeJob.nextAt do
                         task.wait(0.05)
@@ -51060,7 +51061,7 @@ end)()
         card.dot.Visible = on
     end
 
-    local function makeFarmCard(name, sampleTool)
+    local function makeFarmCard(name)
         local b = Instance.new("TextButton")
         b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = "", BG, 0, false
         local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 2); c.Parent = b
@@ -51070,9 +51071,6 @@ end)()
         vf.Size, vf.BackgroundColor3, vf.BorderSizePixel = UDim2.new(1, 0, 1, -18), Color3.fromRGB(11, 11, 14), 0
         vf.Ambient, vf.LightColor = Color3.fromRGB(225, 225, 235), Color3.new(1, 1, 1)
         vf.Parent = b
-        if sampleTool then
-            Config.RenderModelViewport(vf, sampleTool, nil, 32, { fov = 34, zoom = 1.04 })
-        end
 
         local bar = Instance.new("Frame")
         bar.Position, bar.Size, bar.BackgroundColor3, bar.BorderSizePixel = UDim2.new(0, 0, 1, -18), UDim2.new(1, 0, 0, 18), SURF, 0
@@ -51086,7 +51084,7 @@ end)()
         dot.Size, dot.Position, dot.BackgroundColor3, dot.BorderSizePixel, dot.Visible = UDim2.fromOffset(5, 5), UDim2.fromOffset(4, 4), CRIMSON, 0, false
         dot.Parent = b
 
-        local card = { btn = b, stroke = st, lbl = lbl, dot = dot, hasModel = sampleTool ~= nil }
+        local card = { btn = b, stroke = st, lbl = lbl, dot = dot, view = vf, hasModel = false }
         b.Activated:Connect(function()
             selectedFarm[name] = not selectedFarm[name] or nil
             saveFarmToDisk()
@@ -51234,12 +51232,20 @@ end)()
                 if Library.Toggled then
                     if farmGrid then
                         local samples = scanAllGameItems()
+                        local previewBudget, now = 8, os.clock()
                         for name, sample in pairs(samples) do
-                            if not farmCards[name] then farmCards[name] = makeFarmCard(name, sample) end
+                            if not farmCards[name] then farmCards[name] = makeFarmCard(name) end
+                            local card = farmCards[name]
+                            if not card.hasModel and previewBudget > 0 and now >= (card.nextPreviewAttempt or 0) then
+                                previewBudget = previewBudget - 1
+                                local ok, rendered = pcall(Config.RenderModelViewport, card.view, sample, nil, 32, { fov = 34, zoom = 1.04 })
+                                card.hasModel = ok and rendered == true
+                                if not card.hasModel then card.nextPreviewAttempt = now + 30 end
+                            end
                         end
                          
                         for name in pairs(selectedFarm) do
-                            if not farmCards[name] then farmCards[name] = makeFarmCard(name, nil) end
+                            if not farmCards[name] then farmCards[name] = makeFarmCard(name) end
                         end
                         filterFarmCards()
                     end
