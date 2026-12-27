@@ -49217,6 +49217,7 @@ table.insert(Cleanup, function()
 end)
 local espErrors = {}
 local active_player_screen
+local onPlayerBackendChange = function() end
 function ESP.GetAdvancedCoverage(o)
     local function visible(item) return item ~= nil and item.Visible == true end
     local function anyVisible(items)
@@ -49234,6 +49235,37 @@ function ESP.GetAdvancedCoverage(o)
     }
 end
 table.insert(Cleanup, function() ESP.GetAdvancedCoverage = nil end)
+local function recoverPlayerRenderer(err)
+    for player, object in pairs(ESPObjects) do
+        pcall(destroyObj, object)
+        ESPObjects[player] = nil
+    end
+    for model, entry in pairs(dummyObjects) do
+        pcall(destroyObj, entry.object)
+        dummyObjects[model] = nil
+    end
+    if ESP.LinkedESP then table.clear(ESP.AdvancedCoverage) end
+    onPlayerBackendChange()
+    if not player_uses_gui then
+        player_uses_gui, HAS_DRAWING = true, false
+        local fallback, guiError
+        local ok, screen = pcall(player_screen_root)
+        active_player_screen = ok and screen or nil
+        if not ok then guiError = screen end
+        if active_player_screen then fallback, guiError = newObj() end
+        if fallback then
+            warn("[Austerity] ESP Drawing failed, using GUI: " .. tostring(err))
+            notify("ESP", "Drawing API failed; switched to GUI rendering")
+            return fallback
+        end
+        err = guiError or "PlayerGui unavailable"
+    end
+    player_drawing_available = false
+    active_player_screen = nil
+    warn("[Austerity] ESP drawing unavailable: " .. tostring(err))
+    notify("ESP", "Drawing unavailable; names, distance and Highlights remain available")
+    return newObj()
+end
 local function updateESP()
     if ESP.LinkedESP then table.clear(ESP.AdvancedCoverage) end
     if not T("ESP_On") then
@@ -49280,17 +49312,7 @@ local function updateESP()
             if not o then
                 local err
                 o, err = newObj()
-                if not o then
-                    for oldPlayer, old in pairs(ESPObjects) do
-                        destroyObj(old)
-                        ESPObjects[oldPlayer] = nil
-                    end
-                    player_drawing_available = false
-                    if not player_uses_gui then HAS_DRAWING = false end
-                    warn("[Austerity] ESP Drawing disabled: " .. tostring(err))
-                    notify("ESP", "Drawing API failed; names, distance and Highlights remain available")
-                    o = newObj()
-                end
+                if not o then o = recoverPlayerRenderer(err) end
                 ESPObjects[plr] = o
             end
             if o then
@@ -49334,6 +49356,7 @@ local function updateESP()
                 local entry = dummyObjects[model]
                 if not entry then
                     local object, err = newObj()
+                    if not object then object = recoverPlayerRenderer(err) end
                     if object then
                         entry = { object = object, proxy = { Character = model } }
                         dummyObjects[model] = entry
@@ -49998,6 +50021,7 @@ local function btClearPool()
     for _, dot in ipairs(BT.dots) do pcall(function() dot:Remove() end) end
     table.clear(BT.lines); table.clear(BT.dots)
 end
+onPlayerBackendChange = btClearPool
 table.insert(Cleanup, btClearPool)
 local function btEnsurePool()
     if not player_drawing_available or #BT.lines > 0 or os.clock() < BT.nextPoolProbe then return end
