@@ -50275,6 +50275,7 @@ end)()
         local up = pcall(callbacks.FireUp)
         if not down or not up then
             if Toggles.TB_On then Toggles.TB_On:SetValue(false) end
+            if Toggles.RB_On then Toggles.RB_On:SetValue(false) end
             notify("Triggerbot", "Touch firing stopped: gun callback failed.")
             return false
         end
