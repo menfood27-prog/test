@@ -41746,7 +41746,6 @@ guard("assets", function()
 
 	local function listNames(folder, extensions, labels)
 		local names, map, entries = { "Off" }, {}, {};
-		if not isfile then return names, map end;
 
 		local ok, files = pcall(Remote.under, folder .. "/");
 		if not ok or type(files) ~= "table" then return names, map end;
@@ -42495,7 +42494,9 @@ guard("assets", function()
 				Notification.new({ Title = "Sounds", Content = "No sound selected", Duration = 3 });
 				return;
 			end;
-			playNamed(H.Shoot, soundFiles, H.ShootVolume / 100, true);
+			if not playNamed(H.Shoot, soundFiles, H.ShootVolume / 100, true) then
+				Notification.new({ Title = "Sounds", Content = "Could not open shoot sound: " .. tostring(H.Shoot), Duration = 5 });
+			end;
 		end,
 	});
 	Sections.WorldMisc:AddButton({
