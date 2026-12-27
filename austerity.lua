@@ -49689,7 +49689,68 @@ local function updateTeleport(dt)
 end
 track(RunService.Heartbeat:Connect(updateTeleport))
 table.insert(Cleanup, function() stopTeleport() end)
-tpOpts:AddButton({ Text = "Stop teleport / follow", Func = function() stopTeleport("Stopped") end })
+tpOpts:AddToggle("AR_AutoTP", { Text = "Follow nearest wanted player", Default = false })
+tpOpts:AddLabel("Follows while wanted; arrest must be performed separately.", true)
+tpOpts:AddButton({ Text = "Stop teleport / follow", Func = function()
+    if Toggles.AR_AutoTP then Toggles.AR_AutoTP:SetValue(false) end
+    stopTeleport("Stopped")
+end })
+do
+(function()
+    local target, nextTick, lastError = nil, 0, nil
+    local function activeRoot(player)
+        if not player or player == LP or player.Parent ~= Players then return nil end
+        local stats = player:FindFirstChild("Stats")
+        local wanted = stats and stats:FindFirstChild("Wanted")
+        if not wanted or not wanted:IsA("BoolValue") or wanted.Value ~= true then return nil end
+        local prison = stats:FindFirstChild("InPrison")
+        if prison and (prison:IsA("NumberValue") or prison:IsA("IntValue")) then
+            local untilTime = prison.Value
+            if untilTime ~= untilTime or untilTime == math.huge or untilTime > Workspace:GetServerTimeNow() then return nil end
+        end
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = rigRoot(character)
+        if not (character and character:IsDescendantOf(Workspace) and humanoid and humanoid.Health > 0 and root and root:IsDescendantOf(character)) then return nil end
+        return root
+    end
+    local function updateWantedFollow()
+        if Unloaded or not T("AR_AutoTP") then target = nil; return end
+        if teleport.mode or (Config.IsStepTPActive and Config.IsStepTPActive()) then return end
+        local myCharacter = LP.Character
+        local myHumanoid = myCharacter and myCharacter:FindFirstChildOfClass("Humanoid")
+        local myRoot = rigRoot(myCharacter)
+        if not (myCharacter and myCharacter:IsDescendantOf(Workspace) and myHumanoid and myHumanoid.Health > 0 and myRoot) then return end
+        local targetRoot = activeRoot(target)
+        if not targetRoot then
+            target = nil
+            local best = math.huge
+            for _, player in ipairs(Players:GetPlayers()) do
+                local root = activeRoot(player)
+                if root then
+                    local distance = (root.Position - myRoot.Position).Magnitude
+                    if distance == distance and distance < best then
+                        target, targetRoot, best = player, root, distance
+                    end
+                end
+            end
+            if target then notify("Wanted follow", "Following @" .. target.Name .. "; arrest separately") end
+        end
+        if target and targetRoot and activeRoot(target) == targetRoot then teleportStep(target) end
+    end
+    track(RunService.Heartbeat:Connect(function()
+        if os.clock() < nextTick then return end
+        nextTick = os.clock() + 0.25
+        local ok, err = pcall(updateWantedFollow)
+        if not ok and tostring(err) ~= lastError then
+            lastError = tostring(err)
+            warn("[Austerity] Wanted follow: " .. lastError)
+        elseif ok then
+            lastError = nil
+        end
+    end))
+end)()
+end
  
 local spectating, priorSubject, priorCameraType
 aimAssist.IsSpectating = function() return spectating ~= nil end
