@@ -49254,6 +49254,7 @@ end)
 local espErrors = {}
 local active_player_screen
 local onPlayerBackendChange = function() end
+local nextPlayerGuiRetry = 0
 function ESP.GetAdvancedCoverage(o)
     local function visible(item) return item ~= nil and item.Visible == true end
     local function anyVisible(items)
@@ -49271,7 +49272,7 @@ function ESP.GetAdvancedCoverage(o)
     }
 end
 table.insert(Cleanup, function() ESP.GetAdvancedCoverage = nil end)
-local function recoverPlayerRenderer(err)
+local function clearPlayerRendererObjects()
     for player, object in pairs(ESPObjects) do
         pcall(destroyObj, object)
         ESPObjects[player] = nil
@@ -49282,6 +49283,9 @@ local function recoverPlayerRenderer(err)
     end
     if ESP.LinkedESP then table.clear(ESP.AdvancedCoverage) end
     onPlayerBackendChange()
+end
+local function recoverPlayerRenderer(err)
+    clearPlayerRendererObjects()
     if not player_uses_gui then
         player_uses_gui, HAS_DRAWING = true, false
         local fallback, guiError
@@ -49298,11 +49302,31 @@ local function recoverPlayerRenderer(err)
     end
     player_drawing_available = false
     active_player_screen = nil
+    nextPlayerGuiRetry = os.clock() + 5
     warn("[Austerity] ESP drawing unavailable: " .. tostring(err))
     notify("ESP", "Drawing unavailable; names, distance and Highlights remain available")
     return newObj()
 end
+local function retryPlayerGuiRenderer()
+    if player_drawing_available or not player_uses_gui or os.clock() < nextPlayerGuiRetry then return end
+    if not (T("ESP_On") or T("BT_On")) then return end
+    nextPlayerGuiRetry = os.clock() + 5
+    local ok, screen = pcall(player_screen_root)
+    if not ok or not screen then return end
+    clearPlayerRendererObjects()
+    player_drawing_available = true
+    active_player_screen = screen
+    local probe = newObj()
+    if probe then
+        pcall(destroyObj, probe)
+        notify("ESP", "GUI rendering restored")
+    else
+        player_drawing_available = false
+        active_player_screen = nil
+    end
+end
 local function updateESP()
+    retryPlayerGuiRenderer()
     if ESP.LinkedESP then table.clear(ESP.AdvancedCoverage) end
     if not T("ESP_On") then
         for plr, obj in pairs(ESPObjects) do
