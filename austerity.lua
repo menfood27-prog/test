@@ -45623,6 +45623,8 @@ do
     modes:AddToggle("MV_Jump", { Text = "Override jump power", Default = false })
     modes:AddSlider("MV_JumpPower", { Text = "Jump power", Default = 50, Min = 0, Max = 58, Rounding = 0 })
     modes:AddToggle("MV_AutoJump", { Text = "Repeat jump on landing", Default = false })
+    modes:AddToggle("MV_HipHeight", { Text = "Override hip height", Default = false })
+    modes:AddSlider("MV_HipHeightValue", { Text = "Hip height", Default = 2, Min = 0, Max = 12, Rounding = 1, Suffix = " st" })
     flight:AddToggle("MV_Fly", { Text = "Flight", Default = false, Callback = function(v)
         if v and Toggles.MV_Wall and T("MV_Wall") then Toggles.MV_Wall:SetValue(false) end
         if v and Toggles.MV_CarFly and T("MV_CarFly") then Toggles.MV_CarFly:SetValue(false) end
@@ -45634,6 +45636,8 @@ do
     end })
     flight:AddToggle("MV_CarFlyNoclip", { Text = "Vehicle noclip (flight)", Default = true })
     flight:AddSlider("MV_CarFlySpeed", { Text = "Vehicle flight speed", Default = 40, Min = 1, Max = 120, Rounding = 0 })
+    flight:AddToggle("MV_CarFlyVerticalOn", { Text = "Separate vehicle vertical speed", Default = false })
+    flight:AddSlider("MV_CarFlyVertical", { Text = "Vehicle vertical speed", Default = 40, Min = 1, Max = 120, Rounding = 0 })
     flight:AddToggle("MV_Wall", { Text = "Attach to wall", Default = false, Callback = function(v)
         if v and Toggles.MV_Fly and T("MV_Fly") then Toggles.MV_Fly:SetValue(false) end
         if v and Toggles.MV_CarFly and T("MV_CarFly") then Toggles.MV_CarFly:SetValue(false) end
@@ -45909,6 +45913,7 @@ do
             restore(other)
             override(key, h.UseJumpPower and O("MV_JumpPower") or O("MV_JumpPower") ^ 2 / (2 * math.max(Workspace.Gravity, 0.01)))
         else restore("JumpPower"); restore("JumpHeight") end
+        if T("MV_HipHeight") then override("HipHeight", math.clamp(O("MV_HipHeightValue") or 2, 0, 12)) else restore("HipHeight") end
         local seat = h.SeatPart
         local vehicle_fling = T("FL_Vehicle")
         local vehicle_flight = T("MV_CarFly") or vehicle_fling
@@ -45961,7 +45966,13 @@ do
             local cameraFrame = Camera and Camera.CFrame or seat.CFrame
             local v = cameraFrame.RightVector * d.X - cameraFrame.LookVector * d.Z + cameraFrame.UpVector * y
             if v.Magnitude > 1 then v = v.Unit end
-            s.velocity.Velocity = v * (O("MV_CarFlySpeed") or 40)
+            local speed = O("MV_CarFlySpeed") or 40
+            if T("MV_CarFlyVerticalOn") then
+                local vertical = O("MV_CarFlyVertical") or 40
+                s.velocity.Velocity = Vector3.new(v.X * speed, v.Y * vertical, v.Z * speed)
+            else
+                s.velocity.Velocity = v * speed
+            end
             s.gyro.CFrame = CFrame.new(seat.Position) * cameraFrame.Rotation
             return
         end
@@ -46896,12 +46907,13 @@ aimMain:AddToggle("SA_On", {
     Default = "MB2", Mode = "Always",
     Text = "Silent aim key", SyncToggleState = false,
 })
-aimMain:AddDropdown("SA_Part", { Text = "Target part", Values = { "Head", "HumanoidRootPart", "Torso", "Random" }, Default = 1 })
+aimMain:AddDropdown("SA_Part", { Text = "Target part", Values = { "Head", "HumanoidRootPart", "Torso", "Random", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
 aimMain:AddDropdown("SA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
 aimMain:AddSlider("SA_Chance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = "%" })
 aimMain:AddToggle("SA_Pred", { Text = "Prediction", Default = false })
 aimMain:AddSlider("SA_PredAmt", { Text = "Prediction time", Default = 0.12, Min = 0, Max = 0.4, Rounding = 3, Suffix = "s" })
 aimTarget:AddToggle("SA_Wall", { Text = "Wallcheck", Default = true })
+aimTarget:AddToggle("SA_Team", { Text = "Team check", Default = false })
 aimTarget:AddLabel("Wallcheck controls target visibility only; it does not change weapon or server collision.")
 aimTarget:AddToggle("SA_FF", { Text = "Ignore forcefield", Default = true })
 aimTarget:AddToggle("SA_Sticky", { Text = "Sticky target", Default = false })
@@ -46976,6 +46988,10 @@ function SA.RayPoint(origin, direction)
     if sp.Z <= 0 then return nil end
     return Vector2.new(sp.X, sp.Y)
 end
+local AIM_LIMBS = {
+    ["Left arm"] = { "LeftUpperArm", "Left Arm" }, ["Right arm"] = { "RightUpperArm", "Right Arm" },
+    ["Left leg"] = { "LeftUpperLeg", "Left Leg" }, ["Right leg"] = { "RightUpperLeg", "Right Leg" },
+}
 local function partFor(char)
     local name = O("SA_Part")
     if name == "Random" then
@@ -46993,6 +47009,7 @@ local function partFor(char)
     end
     local part
     if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    elseif AIM_LIMBS[name] then part = char:FindFirstChild(AIM_LIMBS[name][1]) or char:FindFirstChild(AIM_LIMBS[name][2])
     else part = char:FindFirstChild(name) end
     if part and part:IsA("BasePart") then return part end
 end
@@ -47005,6 +47022,7 @@ local function evaluate(plr, origin, ignoreFov)
     if hp <= 0 then return nil, "dead" end
     if isExcluded(plr) then return nil, "excluded player" end
     if isAimWhitelisted(plr) then return nil, "aim whitelist" end
+    if T("SA_Team") and not isEnemy(plr) then return nil, "same team" end
     local roleOk, roleReason = Config.PassesRoleAimFilter(plr)
     if not roleOk then return nil, roleReason end
     if T("SA_FF") and char:FindFirstChildOfClass("ForceField") then return nil, "forcefield" end
@@ -47076,7 +47094,7 @@ local function aimPos()
     if not (p and p.Parent and Camera and player and player.Parent and character and p:IsDescendantOf(character)) then return end
     local hp = getHealth(character)
     if not hp or hp <= 0 then return end
-    if isExcluded(player) or isAimWhitelisted(player) then return end
+    if isExcluded(player) or isAimWhitelisted(player) or (T("SA_Team") and not isEnemy(player)) then return end
     local pos = p.Position
     if T("SA_Pred") then pos = pos + p.AssemblyLinearVelocity * O("SA_PredAmt") end
     return pos
@@ -47277,15 +47295,18 @@ do
     settings:AddDropdown("AA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
     settings:AddLabel("On mobile, aim uses the camera centre regardless of the selected type.")
     settings:AddDropdown("AA_Activation", { Text = "Activation", Values = { "Always", "Right mouse held" }, Default = 1 })
-    settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible" }, Default = 1 })
+    settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
     settings:AddDropdown("AA_Mode", { Text = "Target selection", Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Smart" }, Default = 1 })
     settings:AddSlider("AA_Fov", { Text = "FOV radius", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
     settings:AddToggle("AA_ShowFov", { Text = "Show FOV circle", Default = true })
         :AddColorPicker("AA_FovCol", { Default = Color3.fromRGB(100, 200, 255), Title = "FOV color" })
+    settings:AddToggle("AA_Line", { Text = "Aim target line", Default = false })
+        :AddColorPicker("AA_LineCol", { Default = Color3.fromRGB(100, 200, 255), Title = "Aim target line color" })
     settings:AddToggle("AA_FovLock", { Text = "Recolor FOV while locked", Default = true })
         :AddColorPicker("AA_FovLockCol", { Default = Color3.fromRGB(255, 90, 90), Title = "Locked color" })
     settings:AddSlider("AA_Speed", { Text = "Follow speed", Default = 8, Min = 1, Max = 30, Rounding = 0 })
     settings:AddSlider("AA_MaxTurn", { Text = "Max turn speed (0 = off)", Default = 0, Min = 0, Max = 720, Rounding = 0, Suffix = " deg/s" })
+    settings:AddSlider("AA_Reaction", { Text = "Reaction time", Default = 0, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     settings:AddSlider("AA_Ramp", { Text = "Smooth start", Default = 0.12, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     settings:AddSlider("AA_Dead", { Text = "Deadzone", Default = 0, Min = 0, Max = 5, Rounding = 1, Suffix = " deg" })
     settings:AddSlider("AA_Switch", { Text = "Switch margin", Default = 15, Min = 0, Max = 60, Rounding = 0, Suffix = "%" })
@@ -47387,10 +47408,13 @@ do
         Head = { "Head" }, Torso = { "Torso" }, HumanoidRootPart = { "HumanoidRootPart" },
         ["Best visible"] = { "Head", "Torso", "HumanoidRootPart" },
         ["Nearest to crosshair"] = { "Head", "Torso", "LowerTorso", "HumanoidRootPart" },
+        ["Left arm"] = { "Left arm" }, ["Right arm"] = { "Right arm" },
+        ["Left leg"] = { "Left leg" }, ["Right leg"] = { "Right leg" },
     }
     local function namedPart(char, name)
         local part
         if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+        elseif AIM_LIMBS[name] then part = char:FindFirstChild(AIM_LIMBS[name][1]) or char:FindFirstChild(AIM_LIMBS[name][2])
         else part = char:FindFirstChild(name) end
         if part and part:IsA("BasePart") then return part end
     end
@@ -47471,6 +47495,9 @@ do
         if chosen ~= lockedPlayer then lockedPlayer, lockStart = chosen, os.clock() end
         aimAssist.Target, aimAssist.TargetPart = chosen, part
         if not part then return false end
+        local elapsed = os.clock() - lockStart
+        local reaction = O("AA_Reaction") or 0
+        if elapsed < reaction then return true end
         local position = part.Position
         if T("AA_Prediction") then
             local velocity = part.AssemblyLinearVelocity
@@ -47489,7 +47516,7 @@ do
         local direction, look = delta.Unit, current.LookVector
         local angle = AimMath.angleBetween(look.X, look.Y, look.Z, direction.X, direction.Y, direction.Z)
         local fraction = AimMath.stepFraction(angle, O("AA_Speed"), dt, O("AA_MaxTurn"), O("AA_Dead"),
-            AimMath.ramp(os.clock() - lockStart, O("AA_Ramp")))
+            AimMath.ramp(elapsed - reaction, O("AA_Ramp")))
         if fraction > 0 then Camera.CFrame = current:Lerp(CFrame.lookAt(current.Position, position), fraction) end
         return true
     end
@@ -47756,11 +47783,14 @@ local function hideTargetLine()
 end
 local function updateTargetLine()
     local player, part = activeAimTarget()
-    if not (Camera and T("SA_Line") and player and part) then hideTargetLine(); return end
+    local silent = SA.Active and SA.Player and SA.Part
+    local show = silent and T("SA_Line") or (not silent and (T("AA_Line") or T("SA_Line")))
+    if not (Camera and show and player and part) then hideTargetLine(); return end
     local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
     if not onScreen or screen.Z <= 0 then hideTargetLine(); return end
-    local from = AimView.origin((SA.Active and SA.Player and SA.Part) and "SA" or "AA")
-    AimUI.target(true, from.X, from.Y, screen.X, screen.Y, O("SA_LineCol"), player.DisplayName)
+    local from = AimView.origin(silent and "SA" or "AA")
+    local color = (not silent and T("AA_Line")) and O("AA_LineCol") or O("SA_LineCol")
+    AimUI.target(true, from.X, from.Y, screen.X, screen.Y, color, player.DisplayName)
 end
 local function rigRoot(char)
     if not char or not char.Parent then return nil end
@@ -53207,6 +53237,12 @@ end)()
     gWorld:AddSlider("VW_Clock", { Text = "Clock time", Default = 14, Min = 0, Max = 24, Rounding = 1, Suffix = " h" })
     gWorld:AddToggle("VW_AmbientOn", { Text = "Custom world tint", Default = false })
         :AddColorPicker("VW_AmbientCol", { Default = Color3.fromRGB(214, 31, 44), Title = "World tint" })
+    gWorld:AddToggle("VW_OutdoorAmbientOn", { Text = "Separate outdoor ambient", Default = false })
+        :AddColorPicker("VW_OutdoorAmbientCol", { Default = Color3.fromRGB(128, 128, 128), Title = "Outdoor ambient color" })
+    gWorld:AddToggle("VW_ColorShiftOn", { Text = "Custom color shift", Default = false })
+        :AddColorPicker("VW_ColorShiftCol", { Default = Color3.fromRGB(255, 255, 255), Title = "Color shift" })
+    gWorld:AddToggle("VW_BrightnessOn", { Text = "Override world brightness", Default = false })
+    gWorld:AddSlider("VW_Brightness", { Text = "World brightness", Default = 2, Min = 0, Max = 5, Rounding = 1 })
     gWorld:AddToggle("VW_BloomOn", { Text = "Bloom without preset", Default = false })
     gWorld:AddSlider("VW_Bloom", { Text = "Bloom glow", Default = 0.35, Min = 0, Max = 2, Rounding = 2 })
     gWorld:AddSlider("VW_Sat", { Text = "Saturation", Default = 0, Min = -1, Max = 1, Rounding = 2 })
@@ -53357,7 +53393,8 @@ end)()
         local presetName = O("VW_Preset") or "Off (Default)"
         local p = SHADER_PRESETS[presetName]
         if p and p.isOff then p = nil end
-        local anyWorld = p ~= nil or T("VW_CustomTime") or T("VW_AmbientOn") or T("VW_NoFog") or T("VW_NoShadow") or T("VW_BloomOn") or (O("VW_Sat") or 0) ~= 0
+        local anyWorld = p ~= nil or T("VW_CustomTime") or T("VW_AmbientOn") or T("VW_OutdoorAmbientOn")
+            or T("VW_ColorShiftOn") or T("VW_BrightnessOn") or T("VW_NoFog") or T("VW_NoShadow") or T("VW_BloomOn") or (O("VW_Sat") or 0) ~= 0
 
         if anyWorld then
             worldWasActive = true
@@ -53385,6 +53422,9 @@ end)()
                 if T("VW_NoFog") then wanted.FogStart, wanted.FogEnd = 100000, 100000 end
                 if T("VW_NoShadow") then wanted.GlobalShadows = false end
             end
+            if T("VW_OutdoorAmbientOn") then wanted.OutdoorAmbient = O("VW_OutdoorAmbientCol") end
+            if T("VW_ColorShiftOn") then wanted.ColorShift_Top = O("VW_ColorShiftCol") end
+            if T("VW_BrightnessOn") then wanted.Brightness = math.clamp(O("VW_Brightness") or 2, 0, 5) end
             ESP.AdvancedLighting = wanted
             if ESP.ApplyLighting then ESP.ApplyLighting() end
 
