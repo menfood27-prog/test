@@ -5007,7 +5007,7 @@ function visualsui:window(cfg)
 
 		local lit, shut = false, 0
 
-		local function flick(v)
+		local function flick(v, noFocus)
 			if lit == v then
 				return
 			end
@@ -5029,7 +5029,7 @@ function visualsui:window(cfg)
 				anim(lens, soft, { ImageTransparency = 0, ImageColor3 = th.text, BackgroundTransparency = 0.45 })
 
 				task.delay(0.12, function()
-					if lit then
+					if lit and not noFocus then
 						probe:CaptureFocus()
 					end
 				end)
@@ -5091,6 +5091,10 @@ function visualsui:window(cfg)
 		end)
 
 		local api = {}
+		function api:search(value)
+			flick(true, true)
+			probe.Text = tostring(value or "")
+		end
 
 		local function crate(col, fixed)
 			col.n += 1
@@ -13081,6 +13085,10 @@ function visualsui:window(cfg)
 			pick(tab)
 		end
 
+		function tab:search(value)
+			px:search(value)
+		end
+
 		function tab:sub(scfg)
 			scfg = params(scfg, {
 				name = "sub",
@@ -13136,6 +13144,10 @@ function visualsui:window(cfg)
 
 			function sub:select()
 				pick(sub)
+			end
+
+			function sub:search(value)
+				spx:search(value)
 			end
 
 			conn(sr.btn.MouseButton1Click, function()
@@ -15446,6 +15458,7 @@ UI_SOURCE = nil;
 assert(type(lib) == "table" and type(lib.window) == "function", "visualsui did not load");
 
 local NeverLose = {};
+NeverLose.SearchIndex = {};
 
 NeverLose.Lib = lib;
 NeverLose.ScreenGui = lib.scr;
@@ -15902,6 +15915,18 @@ local function wrapValue(element, flag, extra)
 	return register(flag, tolerant(item));
 end;
 
+local function recordSearch(section, caption, flag, kind)
+	local open = rawget(section, "__searchOpen");
+	if type(open) ~= "function" then return end;
+	local path = rawget(section, "__searchPath") or "";
+	local name = tostring(caption or "");
+	local key = path .. "\0" .. name .. "\0" .. tostring(flag or "") .. "\0" .. kind;
+	NeverLose.SearchIndex[key] = {
+		name = name, flag = type(flag) == "string" and flag or "", kind = kind,
+		path = path, term = rawget(section, "__searchRoot") or name, open = open,
+	};
+end;
+
 local function makeRow(section, caption)
 
 	if NeverLose.Breathe then NeverLose.Breathe() end;
@@ -15949,6 +15974,7 @@ local function makeRow(section, caption)
 			flag = cfg.Flag,
 			callback = report(cfg.Flag, cfg.Callback),
 		});
+		recordSearch(section, caption, cfg.Flag, "toggle");
 
 		row.__toggle = element;
 		dots = findDots(element);
@@ -15973,6 +15999,7 @@ local function makeRow(section, caption)
 			flag = cfg.Flag,
 			callback = report(cfg.Flag, cfg.Callback),
 		});
+		recordSearch(section, caption, cfg.Flag, "slider");
 
 		typable(element, tonumber(cfg.Min) or 0, tonumber(cfg.Max) or 100);
 
@@ -15992,6 +16019,7 @@ local function makeRow(section, caption)
 			flag = cfg.Flag,
 			callback = report(cfg.Flag, cfg.Callback),
 		});
+		recordSearch(section, caption, cfg.Flag, "choice");
 
 		retune(element, cfg.FullWidth);
 
@@ -16016,6 +16044,7 @@ local function makeRow(section, caption)
 			flag = cfg.Flag,
 			callback = report(cfg.Flag, hook and function(colour) hook(colour, cfg.Transparency) end or nil),
 		});
+		recordSearch(section, caption, cfg.Flag, "color");
 
 		return wrapValue(element, cfg.Flag);
 	end;
@@ -16031,6 +16060,7 @@ local function makeRow(section, caption)
 			flag = cfg.Flag,
 			callback = report(cfg.Flag, cfg.Callback),
 		});
+		recordSearch(section, caption, cfg.Flag, "key");
 
 		return wrapValue(element, cfg.Flag);
 	end;
@@ -16107,6 +16137,9 @@ local function makeRow(section, caption)
 		local nested = {
 			__sec = setmetatable({ items = section.__sec.items }, { __index = panel }),
 			__parentSection = section,
+			__searchPath = (rawget(section, "__searchPath") or "") .. " / " .. caption,
+			__searchRoot = rawget(section, "__searchRoot") or caption,
+			__searchOpen = rawget(section, "__searchOpen"),
 		};
 
 		function nested:AddLabel(name) return makeRow(nested, name) end;
@@ -16132,8 +16165,8 @@ local function makeRow(section, caption)
 	return tolerant(row);
 end;
 
-local function wrapSection(sec)
-	local section = { __sec = sec, Root = sec.items, Items = sec.items };
+local function wrapSection(sec, searchPath, searchOpen)
+	local section = { __sec = sec, Root = sec.items, Items = sec.items, __searchPath = searchPath, __searchOpen = searchOpen };
 
 	function section:SetVisible(state)
 		local panel = sec.panel;
@@ -16175,6 +16208,7 @@ local function wrapSection(sec)
 
 	function section:AddButton(cfg)
 		cfg = cfg or {};
+		recordSearch(section, cfg.Name or "Button", cfg.Flag, "button");
 
 		local element = sec:button({
 			name = cfg.Name or "Button",
@@ -16765,11 +16799,14 @@ function NeverLose:CreateWindow(cfg)
 
 		function Tab:AddSection(sectionConfig)
 			sectionConfig = sectionConfig or {};
+			local sectionName = sectionConfig.Name or "section";
 
 			return wrapSection(tab:section({
-				name = sectionConfig.Name or "section",
+				name = sectionName,
 				side = laneFor(sectionConfig.Position),
-			}));
+			}), tostring(config.Name or "Tab") .. " / " .. sectionName, function(term)
+				tab:select(); tab:search(term);
+			end);
 		end;
 
 		function Tab.SetValue(value)
@@ -16791,11 +16828,15 @@ function NeverLose:CreateWindow(cfg)
 
 			function page:AddSection(sectionConfig)
 				sectionConfig = sectionConfig or {};
+				local sectionName = sectionConfig.Name or "section";
 
 				return wrapSection(sub:section({
-					name = sectionConfig.Name or "section",
+					name = sectionName,
 					side = laneFor(sectionConfig.Position),
-				}));
+				}), tostring(name) .. " / " .. tostring(entry.Name) .. " / " .. sectionName, function(term)
+					if not tab.open then tab:setopen(true) end;
+					sub:select(); sub:search(term);
+				end);
 			end;
 
 			function page.SetValue(value)
@@ -41847,6 +41888,7 @@ guard("assets", function()
 		return inst:GetAttribute("VisualsOwned") or inst:IsDescendantOf(NeverLose.ScreenGui);
 	end;
 	local playShot;
+	local shotPreview, shotEpoch = nil, 0;
 	local killStatsAvailable = false;
 	local function playLegacyKill(role)
 		if killStatsAvailable then return false end;
@@ -41906,7 +41948,7 @@ guard("assets", function()
 		local entry = hooked[inst];
 		if not entry then return end;
 		local replaceShot = H.ShootEnabled and H.Shoot ~= "Off"
-			and localGameShotTool(inst) ~= nil and resolve(H.Shoot, soundFiles) ~= nil;
+			and localGameShotTool(inst) ~= nil and shotPreview ~= nil and shotPreview.IsLoaded;
 		if not ownSound(inst) and ((H.Hush and wantedMute(inst)) or replaceShot) then
 			if not entry.muted then entry.volume = inst.Volume end;
 			entry.muted = true;
@@ -42166,7 +42208,31 @@ guard("assets", function()
 	});
 	Sections.WorldMisc:AddLabel("Shoot"):AddDropdown({
 		Default = "Off", Values = soundNames, Flag = "hitsound",
-		Callback = function(v) H.Shoot = v; scan() end,
+		Callback = function(v)
+			H.Shoot = v;
+			shotEpoch += 1;
+			local epoch = shotEpoch;
+			if shotPreview then activeSounds[shotPreview] = nil; shotPreview:Destroy(); shotPreview = nil end;
+			scan();
+			if v == "Off" then return end;
+			task.spawn(function()
+				local ok, id = pcall(resolve, v, soundFiles);
+				if not ALIVE or shotEpoch ~= epoch then return end;
+				if not ok or not id then
+					Notification.new({ Title = "Sounds", Content = "Could not open shoot sound: " .. tostring(v), Duration = 5 });
+					return;
+				end;
+				local preview = ownedSound();
+				preview.Name, preview.SoundId, preview.Volume, preview.Parent = "VisualsShootPreload", id, 0, soundService;
+				shotPreview, activeSounds[preview] = preview, true;
+				pcall(function() game:GetService("ContentProvider"):PreloadAsync({ preview }) end);
+				if not ALIVE or shotPreview ~= preview then return end;
+				if not preview.IsLoaded then
+					Notification.new({ Title = "Sounds", Content = "Shoot sound did not load: " .. tostring(v), Duration = 5 });
+				end;
+				scan();
+			end);
+		end,
 	});
 	Sections.WorldMisc:AddLabel("Shoot Volume"):AddSlider({
 		Min = 0, Max = 100, Default = 50, Type = "%", Size = 90, Flag = "sound_volume",
@@ -49496,8 +49562,10 @@ end
     group:AddToggle("WPN_NoRecoil", { Text = "No recoil (client)", Default = false })
     group:AddToggle("WPN_FireRate", { Text = "Adjust fire rate (client)", Default = false })
     group:AddSlider("WPN_FireRateScale", { Text = "Fire rate multiplier", Default = 1.5, Min = 0.5, Max = 4, Rounding = 1 })
+    group:AddToggle("WPN_MinFireDelay", { Text = "Minimum fire delay (client: 0.03 s)", Default = false })
     group:AddToggle("WPN_FastReload", { Text = "Fast reload (client)", Default = false })
     group:AddSlider("WPN_ReloadScale", { Text = "Reload speed multiplier", Default = 2, Min = 1, Max = 5, Rounding = 1 })
+    group:AddToggle("WPN_MinReloadDelay", { Text = "Minimum reload time (client: 0.1 s)", Default = false })
     group:AddToggle("WPN_Range", { Text = "Adjust range (client)", Default = false })
     group:AddSlider("WPN_RangeScale", { Text = "Range multiplier", Default = 2, Min = 1, Max = 4, Rounding = 1 })
     group:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
@@ -49532,7 +49600,7 @@ end
             end
         end
     end
-    local function applyScale(groupState, target, key, scale, minimum, divide)
+    local function applyScale(groupState, target, key, scale, minimum, divide, minimumOnly)
         if groupState.target ~= target then restore(groupState); groupState.target = target end
         if not target then return end
         local value = target[key]
@@ -49544,7 +49612,7 @@ end
         elseif record.applied ~= value then
             record.original = value
         end
-        local adjusted = divide and (record.original / scale) or (record.original * scale)
+        local adjusted = minimumOnly and minimum or (divide and (record.original / scale) or (record.original * scale))
         record.applied = math.max(minimum, adjusted)
         if value ~= record.applied then target[key] = record.applied end
     end
@@ -49571,7 +49639,10 @@ end
         elapsed = 0
         local ok, err = pcall(function()
             local useSpread, useRecoil = T("WPN_NoSpread"), T("WPN_NoRecoil")
-            local useRate, useReload, useRange = T("WPN_FireRate"), T("WPN_FastReload"), T("WPN_Range")
+            local minFire, minReload = T("WPN_MinFireDelay"), T("WPN_MinReloadDelay")
+            local useRate = T("WPN_FireRate") or minFire
+            local useReload = T("WPN_FastReload") or minReload
+            local useRange = T("WPN_Range")
             if not (useSpread or useRecoil or useRate or useReload or useRange) then
                 restore(spread); restore(recoil); restore(rate); restore(reload); restore(range); return
             end
@@ -49593,8 +49664,8 @@ end
                 local got, value = pcall(api.GetStats, tool)
                 if got and type(value) == "table" then stats = value end
             end
-            applyScale(rate, useRate and stats or nil, "Firerate", O("WPN_FireRateScale") or 1.5, 0.03, true)
-            applyScale(reload, useReload and stats or nil, "ReloadLength", O("WPN_ReloadScale") or 2, 0.1, true)
+            applyScale(rate, useRate and stats or nil, "Firerate", O("WPN_FireRateScale") or 1.5, 0.03, true, minFire)
+            applyScale(reload, useReload and stats or nil, "ReloadLength", O("WPN_ReloadScale") or 2, 0.1, true, minReload)
             applyScale(range, useRange and config or nil, "Range", O("WPN_RangeScale") or 2, 0, false)
         end)
         if not ok and not failureReported then
@@ -52295,6 +52366,25 @@ end)()
     }
     local searchRows = {}
     local searchBox = nil
+    local function searchFold(value)
+        value = tostring(value or "")
+        if type(NeverLose.Lib.LocaleLower) == "function" then
+            local ok, lowered = pcall(NeverLose.Lib.LocaleLower, NeverLose.Lib, value)
+            if ok and type(lowered) == "string" then return lowered end
+        end
+        return string.lower(value)
+    end
+    local function searchMatch(item, query)
+        local translated = item.name
+        if type(NeverLose.Lib.Translate) == "function" then
+            local ok, value = pcall(NeverLose.Lib.Translate, NeverLose.Lib, item.name)
+            if ok and type(value) == "string" then translated = value end
+        end
+        return searchFold(item.name):find(query, 1, true) ~= nil
+            or searchFold(translated):find(query, 1, true) ~= nil
+            or searchFold(item.path):find(query, 1, true) ~= nil
+            or searchFold(item.flag):find(query, 1, true) ~= nil
+    end
     if gSearch.tab and gSearch.tab.Container then
         local wrap = Instance.new("Frame")
         wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 255 or 340)
@@ -52345,11 +52435,56 @@ end)()
             searchRows[i] = { item = item, btn = b, stroke = bs, st = stateLbl }
         end
 
-        sb:GetPropertyChangedSignal("Text"):Connect(function()
-            local q = sb.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
-            for _, r in ipairs(searchRows) do
-                r.btn.Visible = (q == "" or r.item.name:lower():find(q, 1, true) ~= nil or r.item.tag:lower():find(q, 1, true) ~= nil)
+        local matches, searchGeneration = {}, 0
+        local function refreshSearch()
+            local q = searchFold(sb.Text):gsub("^%s+", ""):gsub("%s+$", "")
+            for _, r in ipairs(searchRows) do r.btn.Visible = q == "" end
+            for _, item in ipairs(matches) do item:Destroy() end
+            table.clear(matches)
+            if q == "" then return end
+            local found = {}
+            for _, item in pairs(NeverLose.SearchIndex) do
+                if searchMatch(item, q) then found[#found + 1] = item end
             end
+            table.sort(found, function(a, b)
+                if a.path == b.path then return a.name < b.name end
+                return a.path < b.path
+            end)
+            for i = 1, math.min(#found, 60) do
+                local item = found[i]
+                local button = Instance.new("TextButton")
+                button.LayoutOrder, button.Size, button.Text = i, UDim2.new(1, -6, 0, 42), ""
+                button.BackgroundColor3, button.BorderSizePixel, button.AutoButtonColor = SURF, 0, true
+                local label = Instance.new("TextLabel")
+                label.BackgroundTransparency, label.Position, label.Size = 1, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 18)
+                label.Font, label.TextSize, label.TextColor3, label.TextXAlignment = Enum.Font.GothamMedium, 11, WHITE, Enum.TextXAlignment.Left
+                local shown = item.name
+                local okTranslation, translated = pcall(NeverLose.Lib.Translate, NeverLose.Lib, item.name)
+                if okTranslation and type(translated) == "string" then shown = translated end
+                label.TextTruncate, label.Text, label.Parent = Enum.TextTruncate.AtEnd, shown .. " (" .. item.kind .. ")", button
+                local path = Instance.new("TextLabel")
+                path.BackgroundTransparency, path.Position, path.Size = 1, UDim2.fromOffset(8, 21), UDim2.new(1, -16, 0, 16)
+                path.Font, path.TextSize, path.TextColor3, path.TextXAlignment = Enum.Font.Code, 9, MUTED, Enum.TextXAlignment.Left
+                path.TextTruncate, path.Text, path.Parent = Enum.TextTruncate.AtEnd, item.path, button
+                button.Activated:Connect(function() pcall(item.open, item.term) end)
+                button.Parent = sf
+                matches[#matches + 1] = button
+            end
+            if #found > 60 then
+                local more = Instance.new("TextLabel")
+                more.LayoutOrder, more.Size, more.BackgroundTransparency = 61, UDim2.new(1, -6, 0, 25), 1
+                more.Font, more.TextSize, more.TextColor3 = Enum.Font.GothamMedium, 10, MUTED
+                more.Text = "Showing first 60 results; narrow the search."
+                more.Parent = sf
+                matches[#matches + 1] = more
+            end
+        end
+        sb:GetPropertyChangedSignal("Text"):Connect(function()
+            searchGeneration = searchGeneration + 1
+            local generation = searchGeneration
+            task.delay(0.12, function()
+                if not Unloaded and generation == searchGeneration then refreshSearch() end
+            end)
         end)
         pcall(function() gSearch.tab:Resize() end)
     end
