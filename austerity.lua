@@ -47888,7 +47888,7 @@ do
         local part, currentScore
         if chosen and chosen.Parent then
              
-            local p, dist, health, maxHealth = targetPart(chosen, origin, fov * 1.2)
+            local p, dist, health, maxHealth = targetPart(chosen, origin, fov)
             if p then part, currentScore = p, scoreOf(p, dist, health, maxHealth, fov, mode, camPos) else chosen = nil end
         else
             chosen = nil
