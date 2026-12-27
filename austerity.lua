@@ -30347,7 +30347,7 @@ guard("models", function()
 	ESP.Models = M;
 
 	local defs, order = {}, {};
-	local cache = {};
+	local cache, cacheEpoch = {}, {};
 	local generation = 0;
 	local sizeApplyToken = 0;
 	local sizeSaveToken, sizesDirty = 0, false;
@@ -30360,6 +30360,43 @@ guard("models", function()
 	local hairless, noAccessories, accessoryRefreshQueued = false, false, false;
 	local hairAssetIds, hairKind, hairKindLoading = {}, {}, {};
 	local MarketplaceService = game:GetService("MarketplaceService");
+
+	local function modelPathParts(value)
+		if type(value) ~= "string" or #value > 240 then return nil end;
+		value = value:match("^%s*(.-)%s*$");
+		if value == "" or value:find("[%c|]") then return nil end;
+		local separator = value:find("/", 1, true) and "/" or ".";
+		if value:sub(1, 1) == separator or value:sub(-1) == separator or value:find(separator .. separator, 1, true) then return nil end;
+		local parts = {};
+		local pattern = separator == "/" and "[^/]+" or "[^.]+";
+		for part in value:gmatch(pattern) do
+			if part == "." or part == ".." or #part > 100 then return nil end;
+			parts[#parts + 1] = part;
+			if #parts > 17 then return nil end;
+		end;
+		if parts[1] ~= "ReplicatedStorage" or #parts < 2 then return nil end;
+		return parts, table.concat(parts, "/");
+	end;
+	local function resolveModelPath(value)
+		local parts = modelPathParts(value);
+		if not parts then return nil, "Invalid path; use ReplicatedStorage/Model" end;
+		local node = game:GetService("ReplicatedStorage");
+		for index = 2, #parts do
+			local found;
+			local children = node:GetChildren();
+			if #children > 5000 then return nil, "Too many children to resolve safely" end;
+			for _, child in ipairs(children) do
+				if child.Name == parts[index] then
+					if found then return nil, "Ambiguous path: duplicate names" end;
+					found = child;
+				end;
+			end;
+			if not found then return nil, "Path not found" end;
+			node = found;
+		end;
+		if not (node:IsA("Model") or node:IsA("BasePart")) then return nil, "Path must point to a Model or BasePart" end;
+		return node;
+	end;
 
 	local korblox, headless = false, false;
 	local legBackup, headBackup = {}, {};
@@ -30388,9 +30425,12 @@ guard("models", function()
 			if ok and type(body) == "string" then
 				for line in string.gmatch(body, "[^\r\n]+") do
 					local id, name = string.match(line, "^(%d+)|(.*)$");
-
+					local path, pathName = string.match(line, "^path|([^|]+)|([^|]+)$");
 					if id then
 						register({ Name = (name ~= "" and name) or ("Model " .. id), Id = id, Kind = "asset", User = true });
+					elseif path then
+						local _, canonical = modelPathParts(path);
+						if canonical then register({ Name = pathName, Path = canonical, Kind = "path", User = true }) end;
 					end;
 				end;
 			end;
@@ -30407,6 +30447,8 @@ guard("models", function()
 
 			if def and def.User and def.Id then
 				lines[#lines + 1] = def.Id .. "|" .. def.Name;
+			elseif def and def.User and def.Kind == "path" and def.Path then
+				lines[#lines + 1] = "path|" .. def.Path .. "|" .. def.Name;
 			end;
 		end;
 
@@ -30571,13 +30613,21 @@ guard("models", function()
 
 	local function template(def)
 		if cache[def.Name] then return cache[def.Name] end;
+		local epoch = cacheEpoch[def.Name] or 0;
 
-		local ok, objects = Remote.objects(function() return game:GetObjects("rbxassetid://" .. tostring(def.Id)) end);
-
-		if not ok or type(objects) ~= "table" or not objects[1] then return nil end;
-
-		local root = objects[1];
-		for index = 2, #objects do pcall(function() objects[index]:Destroy() end) end;
+		local root;
+		if def.Kind == "path" then
+			local source = resolveModelPath(def.Path);
+			if not source then return nil end;
+			local ok, clone = pcall(function() return source:Clone() end);
+			if not ok or not clone then return nil end;
+			root = clone;
+		else
+			local ok, objects = Remote.objects(function() return game:GetObjects("rbxassetid://" .. tostring(def.Id)) end);
+			if not ok or type(objects) ~= "table" or not objects[1] then return nil end;
+			root = objects[1];
+			for index = 2, #objects do pcall(function() objects[index]:Destroy() end) end;
+		end;
 		if not ALIVE then root:Destroy(); return nil end;
 
 		if not root:IsA("Model") then
@@ -30606,6 +30656,14 @@ guard("models", function()
 			end;
 		end;
 
+		if not ALIVE or defs[def.Name] ~= def or (cacheEpoch[def.Name] or 0) ~= epoch then
+			root:Destroy();
+			return nil;
+		end;
+		if cache[def.Name] then
+			root:Destroy();
+			return cache[def.Name];
+		end;
 		cache[def.Name] = root;
 
 		return root;
@@ -30969,6 +31027,22 @@ guard("models", function()
 		refreshGrid();
 	end;
 
+	local function addByPath(text)
+		local _, canonical = modelPathParts(text);
+		if not canonical then
+			Notification.new({ Title = "Models", Content = "Invalid path; use ReplicatedStorage/Model", Duration = 4 });
+			return;
+		end;
+		local source, reason = resolveModelPath(canonical);
+		if not source then
+			Notification.new({ Title = "Models", Content = reason or "Model unavailable", Duration = 4 });
+			return;
+		end;
+		register({ Name = "Path: " .. canonical, Path = canonical, Kind = "path", User = true });
+		saveUsers();
+		refreshGrid();
+	end;
+
 	local function forget(name)
 		local def = defs[name];
 
@@ -30981,6 +31055,8 @@ guard("models", function()
 		end;
 
 		if M.Pick == name then M.Pick, M.On = nil, false; apply(); if grid then grid:set("") end end;
+		cacheEpoch[name] = (cacheEpoch[name] or 0) + 1;
+		if cache[name] then pcall(function() cache[name]:Destroy() end); cache[name] = nil end;
 
 		saveUsers();
 		refreshGrid();
@@ -31158,6 +31234,19 @@ guard("models", function()
 	});
 
 	Sections.Models:AddButton({
+		Name = "Add by ReplicatedStorage path",
+		Callback = function()
+			local asked = pcall(function()
+				NeverLose.Lib:ask({
+					title = "add model by path", icon = "plus", hint = "ReplicatedStorage/Model", accept = "add", deny = "cancel",
+					callback = function(text) addByPath(text) end,
+				});
+			end);
+			if not asked then addByPath(getgenv and getgenv().VISUALS_MODEL_PATH) end;
+		end,
+	});
+
+	Sections.Models:AddButton({
 		Name = "Remove Model",
 		Callback = function()
 			M.On = false;
@@ -31187,7 +31276,14 @@ guard("models", function()
 
 		if def.Id then
 			items[#items + 1] = { icon = "copy", name = "Copy ID", callback = function() pcall(setclipboard, def.Id) end };
+		elseif def.Path then
+			items[#items + 1] = { icon = "copy", name = "Copy path", callback = function() pcall(setclipboard, def.Path) end };
 		end;
+		items[#items + 1] = { icon = "refresh-cw", name = "Reload from source", callback = function()
+			cacheEpoch[name] = (cacheEpoch[name] or 0) + 1;
+			if cache[name] then pcall(function() cache[name]:Destroy() end); cache[name] = nil end;
+			if M.On and M.Pick == name then apply() end;
+		end };
 
 		if def.User then
 			items[#items + 1] = { icon = "trash-2", name = "Remove", callback = function() forget(name) end };
