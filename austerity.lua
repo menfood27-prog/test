@@ -46367,6 +46367,7 @@ do
         { id = "Jump", label = "Jump", title = "Jump power", category = "movement", toggle = "MV_Jump" },
         { id = "AutoJump", label = "Auto jump", title = "Auto jump", category = "movement", toggle = "MV_AutoJump" },
         { id = "AimHold", label = "Hold aim", title = "Aim / trigger hold", category = "aim", hold = true },
+        { id = "Rage", label = "Auto combat", title = "Ragebot (camera + trigger)", category = "aim", toggle = "RB_On" },
         { id = "Trigger", label = "Trigger", title = "Triggerbot", category = "aim", toggle = "TB_On" },
         { id = "Assist", label = "Aim assist", title = "Aim assist", category = "aim", toggle = "AA_On" },
         { id = "Aim", label = "Silent", title = "Silent aim", category = "aim", toggle = "SA_On" },
@@ -47550,7 +47551,7 @@ do
         end)
     end
     local function wantsGameAssistDisabled()
-        return not Unloaded and T("AA_DisableGameAssist") and (T("AA_On") or T("SA_On"))
+        return not Unloaded and T("AA_DisableGameAssist") and (T("AA_On") or T("RB_On") or T("SA_On"))
     end
     local function syncGameAssist()
         if not wantsGameAssistDisabled() then
@@ -47676,7 +47677,7 @@ do
     end
 
     local function step(dt, origin)
-        if (aimAssist.IsSpectating and aimAssist.IsSpectating()) or not T("AA_On")
+        if (aimAssist.IsSpectating and aimAssist.IsSpectating()) or not (T("AA_On") or T("RB_On"))
             or (O("AA_Activation") == "Right mouse held" and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
             or (O("AA_Activation") == "Hold shortcut" and not Config.AimHoldActive())
             or UIS:GetFocusedTextBox() or (T("AA_PauseMenu") and Library.Toggled == true)
@@ -47754,7 +47755,7 @@ do
         local origin = Camera and AimView.origin("AA")
         local locked = false
         if origin then locked = step(dt, origin) else release() end
-        if origin and T("AA_On") and T("AA_ShowFov") and not (aimAssist.IsSpectating and aimAssist.IsSpectating()) then
+        if origin and (T("AA_On") or T("RB_On")) and T("AA_ShowFov") and not (aimAssist.IsSpectating and aimAssist.IsSpectating()) then
             local color = (locked and T("AA_FovLock")) and O("AA_FovLockCol") or O("AA_FovCol")
             AimUI.ring("AA", true, origin.X, origin.Y, O("AA_Fov"), color, 0.9, false)
         else
@@ -48003,7 +48004,7 @@ local function activeAimTarget()
     local player, part
     if SA.Active and SA.Player and SA.Part then player, part = SA.Player, SA.Part
     elseif SA.Active and SA.Dummy and SA.Part then return nil
-    elseif T("AA_On") then player, part = aimAssist.Target, aimAssist.TargetPart end
+    elseif T("AA_On") or T("RB_On") then player, part = aimAssist.Target, aimAssist.TargetPart end
     local character = player and player.Character
     if not (player and player.Parent and character and part and part.Parent and part:IsDescendantOf(character)) then return nil end
     return player, part
@@ -48015,7 +48016,7 @@ local function updateTargetLine()
     local player, part = activeAimTarget()
     local silent = SA.Active and SA.Part and (SA.Player or SA.Dummy)
     local show = silent and T("SA_Line") or (not silent and (T("AA_Line") or T("SA_Line")))
-    local dummy = (silent and SA.Dummy) or (not silent and not player and T("AA_On") and aimAssist.Dummy) or nil
+    local dummy = (silent and SA.Dummy) or (not silent and not player and (T("AA_On") or T("RB_On")) and aimAssist.Dummy) or nil
     local dummyPart = dummy and (silent and SA.Part or aimAssist.DummyPart) or nil
     if dummy and dummy.Parent and dummyPart and dummyPart.Parent and dummyPart:IsDescendantOf(dummy) then part = dummyPart else dummy = nil end
     if not (Camera and show and (player or dummy) and part) then hideTargetLine(); return end
@@ -49946,6 +49947,12 @@ end
 end)()
 
 ;(function()
+    local rage = Tabs.Assist:AddLeftGroupbox("Ragebot (camera + trigger)", "crosshair")
+    rage:AddToggle("RB_On", { Text = "Auto combat (camera and fire)", Default = false })
+    rage:AddLabel("Uses Aim Assist target, FOV, visibility, team, activation and movement settings.", true)
+    rage:AddLabel("Uses Triggerbot distance, reaction, interval and chance to shoot. The ray must reach the selected part.", true)
+    rage:AddLabel("Disable Silent Aim while using this mode. Auto reload is configured in Extras / Client weapon tuning.", true)
+    rage:AddLabel("A client attempt is not proof of a hit or server acceptance.", true)
     local group = Tabs.Assist:AddRightGroupbox("Triggerbot", "target")
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
@@ -50118,6 +50125,24 @@ end)()
         local name = ok and inputType.Name
         return type(name) == "string" and name:sub(1, 7) == "Gamepad"
     end
+    local function rageTarget()
+        if T("SA_On") then return nil end
+        local player, dummy = aimAssist.Target, aimAssist.Dummy
+        local model, part
+        if player then
+            model, part = player.Character, aimAssist.TargetPart
+            if not (player.Parent and model and model.Parent and part and part.Parent and part:IsDescendantOf(model)) then return nil end
+            local health = getHealth(model)
+            if not health or health <= 0 or isExcluded(player) or isAimWhitelisted(player)
+                or (T("AA_Team") and not isEnemy(player)) or not Config.PassesRoleAimFilter(player) then return nil end
+        elseif dummy then
+            model, part = dummy, aimAssist.DummyPart
+            if not (Config.IsTrainingDummy(dummy) and part and part.Parent and part:IsDescendantOf(dummy)) then return nil end
+        else
+            return nil
+        end
+        return model, part
+    end
     local function targetUnderCursor()
         local camera, char = Workspace.CurrentCamera, LP.Character
         if not (camera and char) then return nil end
@@ -50125,7 +50150,15 @@ end)()
         local ray = camera:ViewportPointToRay(point.X, point.Y)
         params.FilterDescendantsInstances = { char, camera }
         local hit = Workspace:Raycast(ray.Origin, ray.Direction * (O("TB_Distance") or 300), params)
-        if not (hit and hit.Instance and hit.Instance:IsA("BasePart") and allowedPart(hit.Instance)) then return nil end
+        if not (hit and hit.Instance and hit.Instance:IsA("BasePart")) then return nil end
+        local rage = T("RB_On")
+        local rageModel, ragePart
+        if rage then
+            rageModel, ragePart = rageTarget()
+            if not rageModel or hit.Instance ~= ragePart then return nil end
+        elseif not allowedPart(hit.Instance) then
+            return nil
+        end
         local node = hit.Instance
         for _ = 1, 10 do
             if not node or node == Workspace then break end
@@ -50133,15 +50166,17 @@ end)()
                 local player = Players:GetPlayerFromCharacter(node)
                 if player and player ~= LP then
                     local hp = getHealth(node)
-                    local mode = O("TB_Targets") or "Players"
+                    local mode = (rage and O("AA_Targets") or O("TB_Targets")) or "Players"
+                    local teamOk = rage and (not T("AA_Team") or isEnemy(player)) or (not rage and (not T("TB_Team") or otherTeam(player)))
                     if mode ~= "Dummies" and hp and hp > 0 and not isExcluded(player) and not isAimWhitelisted(player)
-                        and (not T("TB_SelectedOnly") or O("TP_Fallback") == player.Name)
-                        and (not T("TB_Team") or otherTeam(player)) then return node end
+                        and (rage or not T("TB_SelectedOnly") or O("TP_Fallback") == player.Name)
+                        and teamOk and (not rage or node == rageModel) then return node end
                     return nil
                 end
-                local mode = O("TB_Targets") or "Players"
-                if mode ~= "Players" and not T("TB_SelectedOnly") and collections:HasTag(node, "TrainingDummy")
-                    and node:GetAttribute("Buildable") and node.Parent and node.Parent.Name == "Buildables" then return node end
+                local mode = (rage and O("AA_Targets") or O("TB_Targets")) or "Players"
+                if mode ~= "Players" and (rage or not T("TB_SelectedOnly")) and collections:HasTag(node, "TrainingDummy")
+                    and node:GetAttribute("Buildable") and node.Parent and node.Parent.Name == "Buildables"
+                    and (not rage or node == rageModel) then return node end
             end
             node = node.Parent
         end
@@ -50188,11 +50223,12 @@ end)()
         if held then pcall(function() held:Deactivate() end); held = nil end
     end
     local function canRun()
-        if Unloaded or not T("TB_On") or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() then return false end
+        if Unloaded or not (T("TB_On") or T("RB_On")) or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() then return false end
+        if T("RB_On") and not rageTarget() then return false end
         local ok, menuOpen = pcall(function() return GuiService.MenuIsOpen end)
         if ok and menuOpen then return false end
-        if O("TB_Activation") == "Right mouse held" and (touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)) then return false end
-        if O("TB_Activation") == "Hold shortcut" and not Config.AimHoldActive() then return false end
+        if not T("RB_On") and O("TB_Activation") == "Right mouse held" and (touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)) then return false end
+        if not T("RB_On") and O("TB_Activation") == "Hold shortcut" and not Config.AimHoldActive() then return false end
         return touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
     track(RunService.Heartbeat:Connect(function()
@@ -52474,7 +52510,7 @@ end)()
      
     local panicSnapshot = nil
     local PANIC_TOGGLES = {
-        "SA_On", "AA_On", "TB_On", "WPN_AutoReload", "ESP_On", "VH_On", "PR_On", "GI_On", "BT_On",
+        "SA_On", "AA_On", "RB_On", "TB_On", "WPN_AutoReload", "ESP_On", "VH_On", "PR_On", "GI_On", "BT_On",
         "MV_Fly", "MV_CarFly", "MV_Noclip", "MV_Walk", "MV_Jump", "MV_Wall",
         "FL_Walk", "FL_CharFly", "FL_Vehicle", "EX_Spin", "EX_BHop", "EX_InfJump",
         "EX_AirWalk", "EX_LowGrav", "AF_On", "VC_Xray", "HD_Radar", "HD_Arrows",
@@ -54842,7 +54878,7 @@ end)()
         end
 
         local tPlr, tPart = activeAimTarget()
-        local dummy = SA.Active and SA.Dummy or (T("AA_On") and aimAssist.Dummy) or nil
+        local dummy = SA.Active and SA.Dummy or ((T("AA_On") or T("RB_On")) and aimAssist.Dummy) or nil
         local dummyPart = dummy and (SA.Active and SA.Dummy == dummy and SA.Part or aimAssist.DummyPart) or nil
         if T("HD_Target") and tPlr and tPart then
             th.Visible, thHpBg.Visible = true, true
