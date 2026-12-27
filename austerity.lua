@@ -50227,6 +50227,7 @@ end)()
     pStop.Activated:Connect(function() stopStepTP("Stopped") end)
 
     function Config.IsStepTPActive() return activeJob ~= nil end
+    function Config.IsStepTPJobActive(id) return activeJob ~= nil and activeJob.id == id end
     function Config.GetSafeSpot() return savedHome end
     function Config.InstantTPTo(targetPos, targetObj)
         local curRoot = rigRoot(LP.Character)
@@ -50240,6 +50241,10 @@ end)()
         return pivotSafe(safeGoal)
     end
     function Config.StopStepTP(msg) stopStepTP(msg) end
+    function Config.StopStepTPJob(id)
+        if activeJob and activeJob.id == id then stopStepTP(); return true end
+        return false
+    end
 
     function Config.StartStepTP(targetPos, label, targetObj, onDone)
         local root = rigRoot(LP.Character)
@@ -50288,7 +50293,7 @@ end)()
                 end
             end
         end)
-        return true
+        return true, myId
     end
 
     function Config.StepTPToScreen(screenPos)
@@ -50813,44 +50818,48 @@ end)()
         local cam = Workspace.CurrentCamera
         local prevType, prevCF = cam and cam.CameraType, cam and cam.CFrame
         local height = O("AF_CamHeight") or 8
-        local camConn = nil
+        local camConn, cameraChanged = nil, false
 
-        if T("AF_CamDown") and cam then
-            cam.CameraType = Enum.CameraType.Scriptable
-            camConn = RunService.RenderStepped:Connect(function()
-                local r = rigRoot(LP.Character)
-                local focus = (part and part:IsDescendantOf(Workspace) and part.Position) or (r and r.Position)
-                if focus and cam then
-                    local above = focus + Vector3.new(0, height, 0.05)
-                    cam.CFrame = CFrame.lookAt(above, focus)
-                end
-            end)
-        end
-
-        task.wait(0.18)
-        pcall(function()
-            if Unloaded or not T("AF_On") then return end
-            local r2 = rigRoot(LP.Character)
-            if r2 and part and part:IsDescendantOf(Workspace) then
-                if type(firetouchinterest) == "function" then
-                    firetouchinterest(r2, part, 0)
-                    task.wait(0.08)
-                    firetouchinterest(r2, part, 1)
-                end
-                local prompt = tool:FindFirstChildWhichIsA("ProximityPrompt", true)
-                if prompt and type(fireproximityprompt) == "function" then fireproximityprompt(prompt) end
-                local cd = tool:FindFirstChildWhichIsA("ClickDetector", true)
-                if cd and type(fireclickdetector) == "function" then fireclickdetector(cd) end
+        local ok, err = pcall(function()
+            if T("AF_CamDown") and cam then
+                cam.CameraType = Enum.CameraType.Scriptable
+                cameraChanged = true
+                camConn = RunService.RenderStepped:Connect(function()
+                    local r = rigRoot(LP.Character)
+                    local focus = (part and part:IsDescendantOf(Workspace) and part.Position) or (r and r.Position)
+                    if focus and cam then
+                        local above = focus + Vector3.new(0, height, 0.05)
+                        cam.CFrame = CFrame.lookAt(above, focus)
+                    end
+                end)
             end
-        end)
-        local deadline = os.clock() + 2
-        repeat
-            if inInventory() or Unloaded or not T("AF_On") then break end
-            task.wait(0.1)
-        until os.clock() >= deadline
 
-        if camConn then camConn:Disconnect() end
-        if camConn and cam and prevType and Workspace.CurrentCamera == cam then
+            task.wait(0.18)
+            if not Unloaded and T("AF_On") then
+                local r2 = rigRoot(LP.Character)
+                if r2 and part and part:IsDescendantOf(Workspace) then
+                    if type(firetouchinterest) == "function" then
+                        pcall(function()
+                            firetouchinterest(r2, part, 0)
+                            task.wait(0.08)
+                            firetouchinterest(r2, part, 1)
+                        end)
+                    end
+                    local prompt = tool:FindFirstChildWhichIsA("ProximityPrompt", true)
+                    if prompt and type(fireproximityprompt) == "function" then pcall(fireproximityprompt, prompt) end
+                    local cd = tool:FindFirstChildWhichIsA("ClickDetector", true)
+                    if cd and type(fireclickdetector) == "function" then pcall(fireclickdetector, cd) end
+                end
+            end
+            local deadline = os.clock() + 2
+            repeat
+                if inInventory() or Unloaded or not T("AF_On") then break end
+                task.wait(0.1)
+            until os.clock() >= deadline
+        end)
+
+        if camConn then pcall(function() camConn:Disconnect() end) end
+        if cameraChanged and cam and prevType and Workspace.CurrentCamera == cam then
             pcall(function()
                 if cam.CameraType == Enum.CameraType.Scriptable then
                     cam.CameraType = prevType
@@ -50858,6 +50867,7 @@ end)()
                 end
             end)
         end
+        if not ok then warn("[Austerity] Pickup: " .. tostring(err)); return nil end
         return inInventory() and tool or nil
     end
 
@@ -50967,7 +50977,7 @@ end)()
                             local picked = nil
                             if T("AF_UseStepTP") then
                                 local done, arrived = false, false
-                                local started = Config.StartStepTP(bestPart.Position, "Farm: " .. tName, bestTool, function()
+                                local started, jobId = Config.StartStepTP(bestPart.Position, "Farm: " .. tName, bestTool, function()
                                     arrived = true
                                     local ok, result = pcall(pickupWithOverheadCamera, bestTool, bestPart)
                                     if ok then picked = result end
@@ -50975,9 +50985,10 @@ end)()
                                 end)
                                 local deadline = os.clock() + 90
                                 while started and not Unloaded and T("AF_On") and not done and os.clock() < deadline do
-                                    if not arrived and not Config.IsStepTPActive() then break end
+                                    if not arrived and not Config.IsStepTPJobActive(jobId) then break end
                                     task.wait(0.15)
                                 end
+                                if started and not done and not arrived then Config.StopStepTPJob(jobId) end
                             else
                                 if Config.InstantTPTo and Config.InstantTPTo(bestPart.Position, bestTool) then
                                     picked = pickupWithOverheadCamera(bestTool, bestPart)
