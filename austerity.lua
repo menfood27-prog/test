@@ -52571,10 +52571,12 @@ end)()
     gMove:AddButton({ Text = "Dash / Blink Forward (Bindable)", Func = doDash })
     gMove:AddSlider("EX_DashDist", { Text = "Dash distance", Default = 28, Min = 8, Max = 65, Rounding = 0, Suffix = " st" })
     gMove:AddToggle("EX_Spin", { Text = "Anti-Aim / Spinbot (body rotation)", Default = false })
-    gMove:AddSlider("EX_SpinSpeed", { Text = "Spin speed", Default = 25, Min = 5, Max = 90, Rounding = 0 })
+    gMove:AddSlider("EX_SpinSpeed", { Text = "Spin speed (value × 12 deg/s)", Default = 25, Min = 5, Max = 90, Rounding = 0 })
     gMove:AddDropdown("EX_SpinBase", { Text = "Orientation base", Values = { "World", "Camera", "Nearest player" }, Default = 1 })
-    gMove:AddDropdown("EX_SpinYaw", { Text = "Horizontal orientation", Values = { "Spin", "Backward", "Jitter" }, Default = 1 })
+    gMove:AddDropdown("EX_SpinYaw", { Text = "Horizontal orientation", Values = { "Spin", "Backward", "Jitter", "Fixed" }, Default = 1 })
+    gMove:AddSlider("EX_SpinOffset", { Text = "Horizontal offset", Default = 0, Min = -180, Max = 180, Rounding = 0, Suffix = " deg" })
     gMove:AddSlider("EX_SpinJitter", { Text = "Jitter interval", Default = 0.4, Min = 0.1, Max = 2, Rounding = 1, Suffix = " s" })
+    gMove:AddSlider("EX_SpinJitterAngle", { Text = "Jitter angle", Default = 90, Min = 0, Max = 180, Rounding = 0, Suffix = " deg" })
     gMove:AddDropdown("EX_SpinPitch", { Text = "Vertical orientation", Values = { "None", "Up", "Down", "Spin" }, Default = 1 })
     gMove:AddSlider("EX_PitchAngle", { Text = "Vertical angle", Default = 45, Min = 0, Max = 80, Rounding = 0, Suffix = " deg" })
     gMove:AddSlider("EX_PitchSpeed", { Text = "Vertical spin speed", Default = 120, Min = 0, Max = 720, Rounding = 0, Suffix = " deg/s" })
@@ -52797,11 +52799,12 @@ end)()
         end
         if os.clock() - report.started >= report.duration then finishSpinDiagnostic("complete") end
     end
-    local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval)
-        local offset = yawMode == "Backward" and 180 or (yawMode == "Jitter" and (math.floor(now / jitterInterval) % 2 == 0 and 90 or -90) or yaw)
+    local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval, jitterRange, yawOffset)
+        local offset = yawMode == "Backward" and 180 or (yawMode == "Fixed" and 0
+            or (yawMode == "Jitter" and (math.floor(now / jitterInterval) % 2 == 0 and jitterRange or -jitterRange) or yaw))
         local pitch = pitchMode == "Up" and pitchRange or (pitchMode == "Down" and -pitchRange
             or (pitchMode == "Spin" and math.sin(math.rad(phase)) * pitchRange or 0))
-        return math.rad(pitch), base + math.rad(offset)
+        return math.rad(pitch), base + math.rad(offset + yawOffset)
     end
     local function restoreSpinPitch(root, hum)
         if not tiltedRoot then return end
@@ -52900,7 +52903,8 @@ end)()
             local pitchMode = O("EX_SpinPitch") or "None"
             if pitchMode == "None" then restoreSpinPitch(root, hum) else tiltedRoot = root end
             local pitch, yaw = spinAngles(spinAngle, pitchPhase, base, O("EX_SpinYaw") or "Spin", pitchMode,
-                O("EX_PitchAngle") or 45, os.clock(), math.max(0.1, O("EX_SpinJitter") or 0.4))
+                O("EX_PitchAngle") or 45, os.clock(), math.max(0.1, O("EX_SpinJitter") or 0.4),
+                math.clamp(O("EX_SpinJitterAngle") or 90, 0, 180), math.clamp(O("EX_SpinOffset") or 0, -180, 180))
             root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
             if spinDiagnostic and spinDiagnostic.root == root then spinDiagnostic.writes += 1 end
         else
