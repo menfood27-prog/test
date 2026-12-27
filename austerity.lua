@@ -52492,6 +52492,7 @@ end)()
     local gMove = Tabs.Extras:AddLeftGroupbox("Movement & Combat Fun", "zap")
     local gQol = Tabs.Extras:AddRightGroupbox("World & Quality of Life", "sparkles")
     local gSrv = Tabs.Extras:AddRightGroupbox("Server & Performance", "server")
+    local startSpinDiagnostic = function() end
 
     local lastDeathCF = nil
     local pendingDeathReturn = false
@@ -52561,7 +52562,7 @@ end)()
     gMove:AddSlider("EX_BHopSpeed", { Text = "BHop boost speed", Default = 28, Min = 18, Max = 42, Rounding = 0 })
     gMove:AddButton({ Text = "Dash / Blink Forward (Bindable)", Func = doDash })
     gMove:AddSlider("EX_DashDist", { Text = "Dash distance", Default = 28, Min = 8, Max = 65, Rounding = 0, Suffix = " st" })
-    gMove:AddToggle("EX_Spin", { Text = "Spinbot (Anti-Aim Y-spin)", Default = false })
+    gMove:AddToggle("EX_Spin", { Text = "Anti-Aim / Spinbot (body rotation)", Default = false })
     gMove:AddSlider("EX_SpinSpeed", { Text = "Spin speed", Default = 25, Min = 5, Max = 90, Rounding = 0 })
     gMove:AddDropdown("EX_SpinBase", { Text = "Orientation base", Values = { "World", "Camera", "Nearest player" }, Default = 1 })
     gMove:AddDropdown("EX_SpinYaw", { Text = "Horizontal orientation", Values = { "Spin", "Backward", "Jitter" }, Default = 1 })
@@ -52569,7 +52570,8 @@ end)()
     gMove:AddDropdown("EX_SpinPitch", { Text = "Vertical orientation", Values = { "None", "Up", "Down", "Spin" }, Default = 1 })
     gMove:AddSlider("EX_PitchAngle", { Text = "Vertical angle", Default = 45, Min = 0, Max = 80, Rounding = 0, Suffix = " deg" })
     gMove:AddSlider("EX_PitchSpeed", { Text = "Vertical spin speed", Default = 120, Min = 0, Max = 720, Rounding = 0, Suffix = " deg/s" })
-    gMove:AddLabel("Changes local body orientation. Server replication and camera behaviour are not confirmed.", true)
+    gMove:AddLabel("Changes local body orientation only; it does not block hits. Server replication and hit validation are unverified.", true)
+    gMove:AddButton({ Text = "Diagnose local body rotation (2 s)", Func = function() startSpinDiagnostic() end })
     gMove:AddToggle("EX_HitSound", { Text = "Hitmarker sound on target hit", Default = true })
 
      
@@ -52722,6 +52724,51 @@ end)()
      
     local spinAngle, pitchPhase, slowTick, knownWanted = 0, 0, 0, {}
     local nearestSpinPlayer, nextSpinScan, tiltedRoot = nil, 0, nil
+    local spinDiagnostic
+    local function finishSpinDiagnostic(reason)
+        local report = spinDiagnostic
+        if not report then return end
+        spinDiagnostic = nil
+        local message = string.format("reason=%s; mode=%s; root=%s; samples=%d; writes=%d; max local look change=%.1f deg; off=%d; AutoRotate=%d; anchored=%d; seated=%d; flight=%d",
+            reason, report.mode, report.rootName, report.samples, report.writes, report.maxChange,
+            report.offSamples, report.autoRotateSamples, report.anchoredSamples, report.seatedSamples, report.flightSamples)
+        print("[Austerity Anti-Aim diagnostic] " .. message)
+        notify("Anti-Aim diagnostic", string.format("Local samples %d, writes %d, max step %.1f deg. Details in console; server hits not measured.", report.samples, report.writes, report.maxChange))
+    end
+    startSpinDiagnostic = function()
+        if spinDiagnostic then notify("Anti-Aim diagnostic", "A report is already running"); return end
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local root = rigRoot(char)
+        if not (char and hum and root) then notify("Anti-Aim diagnostic", "Character or root unavailable"); return end
+        spinDiagnostic = { character = char, humanoid = hum, root = root, rootName = root.Name,
+            mode = tostring(O("EX_SpinYaw") or "Spin"), started = os.clock(), samples = 0, writes = 0,
+            maxChange = 0, offSamples = 0, autoRotateSamples = 0, anchoredSamples = 0, seatedSamples = 0, flightSamples = 0 }
+        notify("Anti-Aim diagnostic", T("EX_Spin") and "Recording local rotation for 2 seconds" or "Spinbot is off; recording local state for 2 seconds")
+    end
+    local function sampleSpinDiagnostic(char, hum, root)
+        local report = spinDiagnostic
+        if not report then return end
+        if report.character ~= char or report.humanoid ~= hum or report.root ~= root or not root.Parent then
+            finishSpinDiagnostic("character changed")
+            return
+        end
+        local look = root.CFrame.LookVector
+        if report.previous then
+            local dot = report.previous:Dot(look)
+            if dot == dot and math.abs(dot) < math.huge then
+                report.maxChange = math.max(report.maxChange, math.deg(math.acos(math.clamp(dot, -1, 1))))
+            end
+        end
+        report.previous = look
+        report.samples += 1
+        if not T("EX_Spin") then report.offSamples += 1 end
+        if hum.AutoRotate then report.autoRotateSamples += 1 end
+        if root.Anchored then report.anchoredSamples += 1 end
+        if hum.Sit or hum.SeatPart then report.seatedSamples += 1 end
+        if T("MV_Fly") or T("FL_CharFly") then report.flightSamples += 1 end
+        if os.clock() - report.started >= 2 then finishSpinDiagnostic("complete") end
+    end
     local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval)
         local offset = yawMode == "Backward" and 180 or (yawMode == "Jitter" and (math.floor(now / jitterInterval) % 2 == 0 and 90 or -90) or yaw)
         local pitch = pitchMode == "Up" and pitchRange or (pitchMode == "Down" and -pitchRange
@@ -52740,12 +52787,17 @@ end)()
     table.insert(Cleanup, function()
         local char = LP.Character
         restoreSpinPitch(rigRoot(char), char and char:FindFirstChildOfClass("Humanoid"))
+        spinDiagnostic = nil
     end)
     track(RunService.Heartbeat:Connect(function(dt)
         if Unloaded then return end
         local char = LP.Character
         local hum = char and char:FindFirstChildOfClass("Humanoid")
         local root = rigRoot(char)
+        if spinDiagnostic then
+            local ok = pcall(sampleSpinDiagnostic, char, hum, root)
+            if not ok then finishSpinDiagnostic("local sample failed") end
+        end
 
          
         if T("EX_AntiSit") and hum and hum.Sit then
@@ -52818,6 +52870,7 @@ end)()
             local pitch, yaw = spinAngles(spinAngle, pitchPhase, base, O("EX_SpinYaw") or "Spin", pitchMode,
                 O("EX_PitchAngle") or 45, os.clock(), math.max(0.1, O("EX_SpinJitter") or 0.4))
             root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+            if spinDiagnostic and spinDiagnostic.root == root then spinDiagnostic.writes += 1 end
         else
             restoreSpinPitch(root, hum)
         end
