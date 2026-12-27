@@ -36491,11 +36491,12 @@ guard("animations", function()
 				label.TextWrapped, label.TextTruncate = false, Enum.TextTruncate.AtEnd;
 				label.TextXAlignment = Enum.TextXAlignment.Center;
 				label.Size, label.Position = UDim2.new(1, -10, 0, 16), UDim2.fromOffset(5, CELL_H - 26);
-				local star = Instance.new("TextLabel", card);
+				local star = Instance.new("TextButton", card);
 				star.Name, star.Text, star.Font = "Favorite", "★", Enum.Font.GothamBold;
+				star.AutoButtonColor, star.Active = false, type(cfg.onFav) == "function";
 				star.ZIndex, star.TextSize, star.BackgroundTransparency = 24, 17, 1;
-				star.TextColor3, star.TextTransparency = Color3.fromRGB(255, 211, 104), 1;
-				star.Position, star.Size = UDim2.fromOffset(5, 3), UDim2.fromOffset(20, 20);
+				star.TextColor3, star.TextTransparency = Color3.fromRGB(255, 211, 104), cfg.onFav and 0.65 or 1;
+				star.Position, star.Size = UDim2.fromOffset(3, 1), UDim2.fromOffset(28, 28);
 				local dot = Instance.new("Frame", card);
 				dot.Name, dot.ZIndex, dot.BorderSizePixel = "ActiveDot", 24, 0;
 				dot.AnchorPoint, dot.Position = Vector2.new(1, 0), UDim2.new(1, -7, 0, 8);
@@ -36511,6 +36512,9 @@ guard("animations", function()
 					cfg.onClick(entry, key);
 				end);
 				card.MouseButton2Click:Connect(function()
+					if tile.entry and visible() and cfg.onFav then cfg.onFav(tile.entry, tile.key) end;
+				end);
+				star.MouseButton1Click:Connect(function()
 					if tile.entry and visible() and cfg.onFav then cfg.onFav(tile.entry, tile.key) end;
 				end);
 				return tile;
@@ -36585,7 +36589,7 @@ guard("animations", function()
 					tile.stroke.Transparency = 0.45 * (1 - tile.active);
 					tile.label.TextColor3 = COL_TEXT:Lerp(accent, tile.active);
 					tile.dot.BackgroundColor3, tile.dot.BackgroundTransparency = accent, 1 - tile.active;
-					tile.star.TextTransparency = 1 - tile.favorite;
+					tile.star.TextTransparency = cfg.onFav and (0.65 * (1 - tile.favorite)) or 1;
 					tile.star.Rotation = -15 * (1 - tile.favorite);
 					tile.scale.Scale = 1 - tile.pulse * 0.025;
 				end;
@@ -45768,7 +45772,7 @@ do
     end
     tools:AddButton({ Text = "Equip TP Tool (PC)", Func = equip })
     local function ensureTool()
-        if UIS.TouchEnabled then return end
+        if not UIS.KeyboardEnabled and not UIS.MouseEnabled then return end
         if s.tool and s.tool.Parent then return end
         local backpack = LP:FindFirstChildOfClass("Backpack")
         if not backpack then return end
@@ -45786,11 +45790,11 @@ do
             s.toolBound = true
         end
     end
-    local function teleport(position, force)
+    local function teleport(position, force, fromTouch)
         if not force and (not s.focused or UIS:GetFocusedTextBox() or Library.Toggled) then return end
         if not Camera or (not T("MV_TP") and not T("MV_StepTP")) or T("FC_On") or not s.root or s.root.Anchored
             or not s.h or s.h.Health <= 0 or s.h.Sit or s.h.SeatPart then return end
-        local armed = force or UIS.TouchEnabled or T("MV_StepTP") or UIS:IsKeyDown(Enum.KeyCode.V) or (s.tool ~= nil and s.tool.Parent == s.char)
+        local armed = force or fromTouch or T("MV_StepTP") or UIS:IsKeyDown(Enum.KeyCode.V) or (s.tool ~= nil and s.tool.Parent == s.char)
         if not armed then return end
         ray.FilterDescendantsInstances = { s.char, Camera }
          
@@ -45824,7 +45828,7 @@ do
             if key then Toggles[key]:SetValue(not T(key)) end
         end
     end))
-    track(UIS.TouchTapInWorld:Connect(function(position, processed) if not processed then teleport(position) end end))
+    track(UIS.TouchTapInWorld:Connect(function(position, processed) if not processed then teleport(position, false, true) end end))
     track(UIS.WindowFocusReleased:Connect(function() s.focused = false; table.clear(s.up); table.clear(s.down) end))
     track(UIS.WindowFocused:Connect(function() s.focused = true end))
     local function bindFlight()
@@ -46232,6 +46236,7 @@ do
         { id = "Camera", label = "Camera", title = "Free camera", category = "movement", toggle = "FC_On" },
         { id = "Jump", label = "Jump", title = "Jump power", category = "movement", toggle = "MV_Jump" },
         { id = "AutoJump", label = "Auto jump", title = "Auto jump", category = "movement", toggle = "MV_AutoJump" },
+        { id = "Trigger", label = "Trigger", title = "Triggerbot", category = "aim", toggle = "TB_On" },
         { id = "Assist", label = "Aim assist", title = "Aim assist", category = "aim", toggle = "AA_On" },
         { id = "Aim", label = "Silent", title = "Silent aim", category = "aim", toggle = "SA_On" },
         { id = "ESP", label = "Player ESP", title = "Player ESP", category = "visual", toggle = "ESP_On" },
@@ -49710,7 +49715,7 @@ end
 end)()
 
 ;(function()
-    local group = Tabs.Assist:AddRightGroupbox("Triggerbot (mouse / gamepad)", "target")
+    local group = Tabs.Assist:AddRightGroupbox("Triggerbot", "target")
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs" }, Default = 1 })
@@ -49720,8 +49725,9 @@ end)()
     group:AddSlider("TB_Reaction", { Text = "Reaction time", Default = 0.1, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Distance", { Text = "Maximum trigger distance", Default = 300, Min = 10, Max = 1000, Rounding = 0 })
-    group:AddLabel("Requires a focused game window and an equipped gun. Touch mode is not supported by this activation path.", true)
-    group:AddLabel("If no focus API is available, refocus the game window once.", true)
+    group:AddLabel("Requires a focused game window and an equipped gun. On touch, select Always and enable the Trigger shortcut.", true)
+    group:AddLabel("Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.", true)
+    group:AddLabel("If no focus API is available, interact with the game once after focusing it.", true)
     group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
 
     local collections = svc("CollectionService")
@@ -49730,6 +49736,9 @@ end)()
     local focused = false
     track(UIS.WindowFocused:Connect(function() focused = true end))
     track(UIS.WindowFocusReleased:Connect(function() focused = false end))
+    track(UIS.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch then focused = true end
+    end))
     local function gameFocused()
         local check = type(isrbxactive) == "function" and isrbxactive or (type(iswindowactive) == "function" and iswindowactive or nil)
         if check then
@@ -49738,12 +49747,69 @@ end)()
         end
         return focused
     end
-    local function mouseCompatible()
+    local function touchMode()
         local forced = LP:GetAttribute("ForceInputMode")
-        if forced == "Touch" then return false end
-        if forced == "Keys" or forced == "Gamepad" then return true end
+        if forced == "Touch" then return true end
+        if forced == "Keys" or forced == "Gamepad" then return false end
         local ok, inputType = pcall(function() return UIS:GetLastInputType() end)
-        return ok and inputType ~= Enum.UserInputType.Touch
+        return ok and inputType == Enum.UserInputType.Touch
+    end
+    local function upvalues(fn)
+        local inspect = type(getupvalues) == "function" and getupvalues
+            or (debug and type(debug.getupvalues) == "function" and debug.getupvalues)
+        if not inspect then return nil end
+        local ok, values = pcall(inspect, fn)
+        return ok and type(values) == "table" and values or nil
+    end
+    local lastTouchWarning = false
+    local function touchShot(tool)
+        local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
+        local client = guns and guns:FindFirstChild("Client")
+        local module = client and client:FindFirstChild("HUD")
+        local ok, hud = pcall(function()
+            if not (module and module:IsA("ModuleScript")) then return nil end
+            return require(module)
+        end)
+        local values = ok and type(hud) == "table" and type(hud.Init) == "function" and upvalues(hud.Init)
+        local callbacks
+        for _, value in pairs(values or {}) do
+            if type(value) == "table" and type(value.FireDown) == "function" and type(value.FireUp) == "function"
+                and type(value.Reload) == "function" and type(value.AimToggle) == "function" then
+                callbacks = value
+                break
+            end
+        end
+        local state
+        if callbacks then
+            for _, value in pairs(upvalues(callbacks.FireDown) or {}) do
+                if type(value) == "table" and value.Tool == tool and type(value.Ammo) == "number"
+                    and type(value.TouchFiring) == "boolean" and type(value.FingerFiring) == "boolean"
+                    and type(value.ButtonFiring) == "boolean" and type(value.Buffered) == "boolean"
+                    and type(value.Trigger) == "boolean" and type(value.Reloading) == "boolean" then
+                    state = value
+                    break
+                end
+            end
+        end
+        if not callbacks or not state then
+            if not lastTouchWarning then
+                lastTouchWarning = true
+                notify("Triggerbot", "Touch gun callbacks unavailable; check executor support and game version.")
+            end
+            return false
+        end
+        lastTouchWarning = false
+        if state.Ammo <= 0 or state.Reloading or state.Trigger or state.Buffered or state.TouchFiring
+            or state.FingerFiring or state.ButtonFiring or state.MobileHeld then return false end
+        local down = pcall(callbacks.FireDown)
+        local buffered = state.Buffered == true
+        local up = pcall(callbacks.FireUp)
+        if not down or not up then
+            if Toggles.TB_On then Toggles.TB_On:SetValue(false) end
+            notify("Triggerbot", "Touch firing stopped: gun callback failed.")
+            return false
+        end
+        return buffered
     end
     local sharedModule, shared, nextProbe = nil, nil, 0
     local function getGunAPI()
@@ -49792,10 +49858,12 @@ end)()
     local function useCenterAim()
         if UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then return true end
         local forced = LP:GetAttribute("ForceInputMode")
-        if forced == "Gamepad" then return true end
-        if forced == "Keys" or forced == "Touch" then return false end
-        local ok, name = pcall(function() return UIS:GetLastInputType().Name end)
-        return ok and type(name) == "string" and name:sub(1, 7) == "Gamepad"
+        if forced == "Gamepad" or forced == "Touch" then return true end
+        if forced == "Keys" then return false end
+        local ok, inputType = pcall(function() return UIS:GetLastInputType() end)
+        if ok and inputType == Enum.UserInputType.Touch then return true end
+        local name = ok and inputType.Name
+        return type(name) == "string" and name:sub(1, 7) == "Gamepad"
     end
     local function targetUnderCursor()
         local camera, char = Workspace.CurrentCamera, LP.Character
@@ -49831,11 +49899,11 @@ end)()
         if held then pcall(function() held:Deactivate() end); held = nil end
     end
     local function canRun()
-        if Unloaded or not T("TB_On") or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() or not mouseCompatible() then return false end
+        if Unloaded or not T("TB_On") or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() then return false end
         local ok, menuOpen = pcall(function() return GuiService.MenuIsOpen end)
         if ok and menuOpen then return false end
-        if O("TB_Activation") == "Right mouse held" and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return false end
-        return not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+        if O("TB_Activation") == "Right mouse held" and (touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)) then return false end
+        return touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
     track(RunService.Heartbeat:Connect(function()
         local now = os.clock()
@@ -49848,10 +49916,15 @@ end)()
         if target ~= hit then target, targetSince = hit, now; return end
         if held or now < nextShot or now - targetSince < (O("TB_Reaction") or 0.1) then return end
         if not canRun() or equippedGun() ~= tool or targetUnderCursor() ~= target then target, targetSince = nil, 0; return end
-        local ok = pcall(function() tool:Activate() end)
-        if ok then
-            held, releaseAt = tool, now + 0.08
-            nextShot = now + (O("TB_Interval") or 0.25)
+        if touchMode() then
+            local accepted = touchShot(tool)
+            nextShot = now + (accepted and (O("TB_Interval") or 0.25) or 0.25)
+        else
+            local ok = pcall(function() tool:Activate() end)
+            if ok then
+                held, releaseAt = tool, now + 0.08
+                nextShot = now + (O("TB_Interval") or 0.25)
+            end
         end
     end))
     table.insert(Cleanup, release)
