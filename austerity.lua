@@ -20047,6 +20047,16 @@ Fast reload (client)	Быстрая перезарядка (клиент)
 Reload speed multiplier	Множитель скорости перезарядки
 Adjust range (client)	Изменить дальность (клиент)
 Range multiplier	Множитель дальности
+Triggerbot (mouse / gamepad)	Триггербот (мышь / геймпад)
+Triggerbot enabled	Включить триггербот
+Trigger targets	Цели триггербота
+Trigger body part	Часть тела для триггербота
+Reaction time	Время реакции
+Shot interval	Интервал выстрела
+Maximum trigger distance	Максимальная дистанция триггербота
+Trigger team check	Проверять команду триггербота
+Selected player only	Только выбранный игрок
+Trigger activation	Активация триггербота
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -49436,6 +49446,154 @@ end
         end
     end))
     table.insert(Cleanup, function() restore(spread); restore(recoil); restore(rate); restore(reload); restore(range) end)
+end)()
+
+;(function()
+    local group = Tabs.Assist:AddRightGroupbox("Triggerbot (mouse / gamepad)", "target")
+    group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
+    group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
+    group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs" }, Default = 1 })
+    group:AddDropdown("TB_Activation", { Text = "Trigger activation", Values = { "Always", "Right mouse held" }, Default = 1 })
+    group:AddToggle("TB_Team", { Text = "Trigger team check", Default = true })
+    group:AddToggle("TB_SelectedOnly", { Text = "Selected player only", Default = false })
+    group:AddSlider("TB_Reaction", { Text = "Reaction time", Default = 0.1, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
+    group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
+    group:AddSlider("TB_Distance", { Text = "Maximum trigger distance", Default = 300, Min = 10, Max = 1000, Rounding = 0 })
+    group:AddLabel("Requires a focused game window and an equipped gun. Touch mode is not supported by this activation path.", true)
+    group:AddLabel("If no focus API is available, refocus the game window once.", true)
+    group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
+
+    local collections = svc("CollectionService")
+    local params = RaycastParams.new()
+    params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
+    local focused = false
+    track(UIS.WindowFocused:Connect(function() focused = true end))
+    track(UIS.WindowFocusReleased:Connect(function() focused = false end))
+    local function gameFocused()
+        local check = type(isrbxactive) == "function" and isrbxactive or (type(iswindowactive) == "function" and iswindowactive or nil)
+        if check then
+            local ok, value = pcall(check)
+            return ok and value == true
+        end
+        return focused
+    end
+    local function mouseCompatible()
+        local forced = LP:GetAttribute("ForceInputMode")
+        if forced == "Touch" then return false end
+        if forced == "Keys" or forced == "Gamepad" then return true end
+        local ok, inputType = pcall(function() return UIS:GetLastInputType() end)
+        return ok and inputType ~= Enum.UserInputType.Touch
+    end
+    local sharedModule, shared, nextProbe = nil, nil, 0
+    local function getGunAPI()
+        local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
+        local module = guns and guns:FindFirstChild("Shared")
+        if not (module and module:IsA("ModuleScript")) then sharedModule, shared = nil, nil; return nil end
+        if module == sharedModule and shared then return shared end
+        if os.clock() < nextProbe then return nil end
+        nextProbe = os.clock() + 5
+        local ok, value = pcall(require, module)
+        if ok and type(value) == "table" and type(value.IsGun) == "function" then
+            sharedModule, shared = module, value
+            return shared
+        end
+        sharedModule, shared = nil, nil
+        return nil
+    end
+    local function equippedGun()
+        local char = LP.Character
+        local human = char and char:FindFirstChildOfClass("Humanoid")
+        local tool = char and char:FindFirstChildWhichIsA("Tool")
+        local api = tool and getGunAPI()
+        if not (human and human.Health > 0 and tool and tool.Parent == char and api) then return nil end
+        local ok, gun = pcall(api.IsGun, tool)
+        if not (ok and gun) then return nil end
+        local stats = tool:FindFirstChild("Stats")
+        local ammo = stats and stats:FindFirstChild("Ammo")
+        local good, amount = pcall(function() return ammo and tonumber(ammo.Value) end)
+        if not good or not amount or amount ~= amount or amount <= 0 then return nil end
+        return tool
+    end
+    local function allowedPart(part)
+        local mode = O("TB_Part") or "All"
+        if mode == "All" then return true end
+        local name = part.Name
+        if mode == "Head" then return name == "Head" end
+        if mode == "Torso" then return name == "Torso" or name == "UpperTorso" or name == "LowerTorso" or name == "HumanoidRootPart" end
+        return name:find("Arm", 1, true) ~= nil or name:find("Leg", 1, true) ~= nil or name:find("Hand", 1, true) ~= nil or name:find("Foot", 1, true) ~= nil
+    end
+    local function otherTeam(player)
+        local theirs, ours = Config.GetPlayerStats(player), Config.GetPlayerStats(LP)
+        if theirs ~= "" and ours ~= "" then return theirs ~= ours end
+        if player.Team and LP.Team and not player.Neutral and not LP.Neutral then return player.Team ~= LP.Team end
+        return false
+    end
+    local function useCenterAim()
+        if UIS.MouseBehavior == Enum.MouseBehavior.LockCenter then return true end
+        local forced = LP:GetAttribute("ForceInputMode")
+        if forced == "Gamepad" then return true end
+        if forced == "Keys" or forced == "Touch" then return false end
+        local ok, name = pcall(function() return UIS:GetLastInputType().Name end)
+        return ok and type(name) == "string" and name:sub(1, 7) == "Gamepad"
+    end
+    local function targetUnderCursor()
+        local camera, char = Workspace.CurrentCamera, LP.Character
+        if not (camera and char) then return nil end
+        local point = useCenterAim() and camera.ViewportSize * 0.5 or UIS:GetMouseLocation()
+        local ray = camera:ViewportPointToRay(point.X, point.Y)
+        params.FilterDescendantsInstances = { char, camera }
+        local hit = Workspace:Raycast(ray.Origin, ray.Direction * (O("TB_Distance") or 300), params)
+        if not (hit and hit.Instance and hit.Instance:IsA("BasePart") and allowedPart(hit.Instance)) then return nil end
+        local node = hit.Instance
+        for _ = 1, 10 do
+            if not node or node == Workspace then break end
+            if node:IsA("Model") then
+                local player = Players:GetPlayerFromCharacter(node)
+                if player and player ~= LP then
+                    local hp = getHealth(node)
+                    local mode = O("TB_Targets") or "Players"
+                    if mode ~= "Dummies" and hp and hp > 0 and not isExcluded(player) and not isAimWhitelisted(player)
+                        and (not T("TB_SelectedOnly") or O("TP_Fallback") == player.Name)
+                        and (not T("TB_Team") or otherTeam(player)) then return node end
+                    return nil
+                end
+                local mode = O("TB_Targets") or "Players"
+                if mode ~= "Players" and not T("TB_SelectedOnly") and collections:HasTag(node, "TrainingDummy")
+                    and node:GetAttribute("Buildable") and node.Parent and node.Parent.Name == "Buildables" then return node end
+            end
+            node = node.Parent
+        end
+        return nil
+    end
+    local held, releaseAt, target, targetSince, nextShot = nil, 0, nil, 0, 0
+    local function release()
+        if held then pcall(function() held:Deactivate() end); held = nil end
+    end
+    local function canRun()
+        if Unloaded or not T("TB_On") or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() or not mouseCompatible() then return false end
+        local ok, menuOpen = pcall(function() return GuiService.MenuIsOpen end)
+        if ok and menuOpen then return false end
+        if O("TB_Activation") == "Right mouse held" and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then return false end
+        return not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+    end
+    track(RunService.Heartbeat:Connect(function()
+        local now = os.clock()
+        if held and (now >= releaseAt or not canRun()) then release() end
+        if not canRun() then target, targetSince = nil, 0; return end
+        local tool = equippedGun()
+        if not tool then target, targetSince = nil, 0; return end
+        local hit = targetUnderCursor()
+        if not hit then target, targetSince = nil, 0; return end
+        if target ~= hit then target, targetSince = hit, now; return end
+        if held or now < nextShot or now - targetSince < (O("TB_Reaction") or 0.1) then return end
+        if not canRun() or equippedGun() ~= tool or targetUnderCursor() ~= target then target, targetSince = nil, 0; return end
+        local ok = pcall(function() tool:Activate() end)
+        if ok then
+            held, releaseAt = tool, now + 0.08
+            nextShot = now + (O("TB_Interval") or 0.25)
+        end
+    end))
+    table.insert(Cleanup, release)
 end)()
 
 local Ground = { known = {}, items = {}, tracking = false }
