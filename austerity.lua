@@ -45654,7 +45654,7 @@ do
     modes:AddLabel("Walk speed is capped at 30; jump power is capped at 58. JumpHeight rigs use the equivalent height.", true)
     controls:AddToggle("MV_Hotkeys", { Text = "Enable Alt hotkeys", Default = true })
     controls:AddLabel("Alt + N: obstacles; T: TP Tool; W: speed; P: jump power; J: repeat jump; C: climb; F: flight.")
-    controls:AddLabel("Flight: WASD or thumbstick moves relative to the camera. PC: Space / E rises, Q / Ctrl descends.")
+    controls:AddLabel("Flight: WASD or thumbstick moves relative to the camera. PC: Space / E rises, Q / Ctrl descends. Touch: hold Up / Down.")
     controls:AddLabel("Vehicle flight: sit in the driver seat; controls match Flight. Tilt the camera to climb on mobile.")
     controls:AddLabel("Wall attach: enable near a wall; disable to release. TP: enable TP Tool, close the menu and tap a clear floor.", true)
     controls:AddLabel("Use modes permitted in your session. Server permissions and place rules are not included in the supplied files.")
@@ -45835,14 +45835,21 @@ do
         if s.flyBound then return end
         local function held(bucket)
             return function(_, state, input)
-                local key = input and (input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode or input) or "touch"
+                local key = input and input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode or "touch"
                 if state == Enum.UserInputState.Begin and s.focused and not UIS:GetFocusedTextBox() and not Library.Toggled then bucket[key] = true
                 elseif state == Enum.UserInputState.End or state == Enum.UserInputState.Cancel then bucket[key] = nil end
                 return Enum.ContextActionResult.Sink
             end
         end
-        CAS:BindAction(upAction, held(s.up), false, Enum.KeyCode.Space, Enum.KeyCode.E)
-        CAS:BindAction(downAction, held(s.down), false, Enum.KeyCode.Q, Enum.KeyCode.LeftControl)
+        CAS:BindAction(upAction, held(s.up), UIS.TouchEnabled, Enum.KeyCode.Space, Enum.KeyCode.E)
+        CAS:BindAction(downAction, held(s.down), UIS.TouchEnabled, Enum.KeyCode.Q, Enum.KeyCode.LeftControl)
+        if UIS.TouchEnabled then
+            pcall(function()
+                CAS:SetTitle(upAction, "Up"); CAS:SetTitle(downAction, "Down")
+                CAS:SetPosition(upAction, UDim2.new(1, -190, 1, -250))
+                CAS:SetPosition(downAction, UDim2.new(1, -190, 1, -180))
+            end)
+        end
         s.flyBound = true
     end
      
@@ -45934,6 +45941,7 @@ do
         else restoreCollision() end
         if T("MV_TP") then ensureTool() else removeTool() end
         local active = s.focused and not UIS:GetFocusedTextBox() and not Library.Toggled
+        if not active then table.clear(s.up); table.clear(s.down) end
         if vehicle_flight and not T("FC_On") and seat and seat:IsA("VehicleSeat")
             and seat.Occupant == h and seat:IsDescendantOf(Workspace) and not seat.Anchored
             and not (seat.AssemblyRootPart and seat.AssemblyRootPart.Anchored) then
