@@ -46912,6 +46912,14 @@ function AimMath.withinDistance(enabled, distance, limit)
     if not enabled then return true end
     return AimMath.finite(limit) and limit >= 0 and distance <= limit
 end
+function AimMath.fovRadius(mode, pixels, angle, cameraFov, width, height)
+    if mode ~= "Degrees" then return AimMath.finite(pixels) and math.max(pixels, 0) or 0 end
+    if not (AimMath.finite(angle) and angle > 0 and angle < 89 and AimMath.finite(cameraFov)
+        and cameraFov > 0 and cameraFov < 180 and AimMath.finite(width) and width > 0
+        and AimMath.finite(height) and height > 0) then return 0 end
+    local radius = height * 0.5 * math.tan(math.rad(angle)) / math.tan(math.rad(cameraFov * 0.5))
+    return math.min(radius, math.sqrt(width * width + height * height))
+end
 function AimMath.clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 function AimMath.kind(label)
     if label == AimMath.TYPES[2] then return "phone" end
@@ -47132,6 +47140,12 @@ function AimView.context()
         mobile = mobile, cx = centerX, cy = centerY,
     }
 end
+function AimView.fovRadius(prefix)
+    local viewport = Camera and Camera.ViewportSize
+    local pixels = prefix == "SA" and O("SA_FovSize") or O("AA_Fov")
+    return AimMath.fovRadius(O(prefix .. "_FovUnit"), pixels, O(prefix .. "_FovAngle"),
+        Camera and Camera.FieldOfView, viewport and viewport.X, viewport and viewport.Y)
+end
  
 function AimView.origin(prefix)
     local x, y, centre = AimMath.origin(AimMath.kind(O(prefix .. "_Type")), AimView.context())
@@ -47228,6 +47242,9 @@ aimFov:AddToggle("SA_FovOn", { Text = "Use FOV", Default = true })
 aimFov:AddToggle("SA_FovVis", { Text = "Show FOV circle", Default = true })
     :AddColorPicker("SA_FovCol", { Default = Color3.fromRGB(255, 255, 255), Title = "FOV color" })
 aimFov:AddSlider("SA_FovSize", { Text = "FOV size", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+aimFov:AddDropdown("SA_FovUnit", { Text = "FOV unit", Values = { "Pixels", "Degrees" }, Default = 1 })
+aimFov:AddSlider("SA_FovAngle", { Text = "FOV angular radius", Default = 15, Min = 1, Max = 80, Rounding = 0, Suffix = " deg" })
+aimFov:AddLabel("Degrees use the camera's vertical FOV to size the screen circle. Away from the screen centre this is an approximation.", true)
 aimFov:AddToggle("SA_FovFill", { Text = "Filled", Default = false })
 aimFov:AddSlider("SA_FovTrans", { Text = "FOV opacity", Default = 0.9, Min = 0.1, Max = 1, Rounding = 2 })
 aimFov:AddLabel("On mobile, FOV and target selection use the camera centre. Other devices use the selected aim type.", true)
@@ -47276,7 +47293,8 @@ function SA.FovOk(point)
     local sp = Camera:WorldToViewportPoint(part.Position)
     if sp.Z <= 0 then return false end
     local centre = aimOrigin()
-    return (Vector2.new(sp.X, sp.Y) - centre).Magnitude <= O("SA_FovSize")
+    local radius = AimView.fovRadius("SA")
+    return radius > 0 and (Vector2.new(sp.X, sp.Y) - centre).Magnitude <= radius
 end
 function SA.RayPoint(origin, direction)
     if direction.Magnitude <= 0 then return nil end
@@ -47358,6 +47376,8 @@ local function evaluate(candidate, origin, ignoreFov)
     if not dummy and not hp then return nil, "no Humanoid/health (custom character? set Config.GetHealth)" end
     if hp and hp <= 0 then return nil, "dead" end
     if T("SA_FF") and char:FindFirstChildOfClass("ForceField") then return nil, "forcefield" end
+    local radius = T("SA_FovOn") and not ignoreFov and AimView.fovRadius("SA") or nil
+    if radius and radius <= 0 then return nil, "FOV unavailable" end
     if O("SA_Part") == "Custom groups" then
         local best, bestPoint, bestDistance
         for _, name in ipairs(aimPartNames("SA")) do
@@ -47367,7 +47387,7 @@ local function evaluate(candidate, origin, ignoreFov)
                 if onScreen and point.Z > 0 then
                     local screen = Vector2.new(point.X, point.Y)
                     local distance = (screen - origin).Magnitude
-                    if (not T("SA_FovOn") or ignoreFov or distance <= O("SA_FovSize"))
+                    if (not radius or distance <= radius)
                         and (not T("SA_Wall") or lineClear(candidatePart, char))
                         and (not bestDistance or distance < bestDistance) then
                         best, bestPoint, bestDistance = candidatePart, screen, distance
@@ -47383,7 +47403,7 @@ local function evaluate(candidate, origin, ignoreFov)
     local sp, on = Camera:WorldToViewportPoint(part.Position)
     if not on then return nil, "off screen" end
     local sv = Vector2.new(sp.X, sp.Y)
-    if T("SA_FovOn") and not ignoreFov and (sv - origin).Magnitude > O("SA_FovSize") then return nil, "outside FOV" end
+    if radius and (sv - origin).Magnitude > radius then return nil, "outside FOV" end
     if T("SA_Wall") and not lineClear(part, char) then return nil, "blocked by wall" end
     return part, sv
 end
@@ -47401,7 +47421,7 @@ function SA.DebugReport()
             return #t > 0 and table.concat(t, ",") or "NONE SELECTED"
         end)(),
         "target: " .. ((SA.Player or SA.Dummy) and (SA.Player or SA.Dummy).Name or "none"),
-        string.format("FOV %s | circle at %.0f,%.0f | aim type %s | game aim point: %s", T("SA_FovOn") and (O("SA_FovSize") .. "px") or "OFF",
+        string.format("FOV %s | circle at %.0f,%.0f | aim type %s | game aim point: %s", T("SA_FovOn") and (string.format("%.1fpx", AimView.fovRadius("SA"))) or "OFF",
             origin.X, origin.Y, tostring(O("SA_Type")) .. (SA.IsCenter() and " -> centre" or " -> cursor"),
             SA.Aim.Point and string.format("%.0f,%.0f (%.0f px from origin)", SA.Aim.Point.X, SA.Aim.Point.Y, (SA.Aim.Point - origin).Magnitude) or "no shot seen yet"),
     }
@@ -47661,7 +47681,7 @@ local function updateAim()
         origin = aimOrigin()
     end
     AimUI.ring("SA", T("SA_On") and T("SA_FovOn") and T("SA_FovVis"), origin.X, origin.Y,
-        O("SA_FovSize"), O("SA_FovCol"), O("SA_FovTrans"), T("SA_FovFill"))
+        AimView.fovRadius("SA"), O("SA_FovCol"), O("SA_FovTrans"), T("SA_FovFill"))
 end
  
  
@@ -47683,6 +47703,9 @@ do
     settings:AddToggle("AA_CustomLegs", { Text = "Custom: legs", Default = true })
     settings:AddDropdown("AA_Mode", { Text = "Target selection", Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Smart" }, Default = 1 })
     settings:AddSlider("AA_Fov", { Text = "FOV radius", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+    settings:AddDropdown("AA_FovUnit", { Text = "FOV unit", Values = { "Pixels", "Degrees" }, Default = 1 })
+    settings:AddSlider("AA_FovAngle", { Text = "FOV angular radius", Default = 15, Min = 1, Max = 80, Rounding = 0, Suffix = " deg" })
+    settings:AddLabel("Degrees use the camera's vertical FOV to size the screen circle. Away from the screen centre this is an approximation.", true)
     settings:AddToggle("AA_DistanceOn", { Text = "Limit target distance", Default = false })
     settings:AddSlider("AA_Distance", { Text = "Maximum target distance", Default = 500, Min = 10, Max = 3000, Rounding = 0, Suffix = " st" })
     settings:AddToggle("AA_ShowFov", { Text = "Show FOV circle", Default = true })
@@ -47858,7 +47881,8 @@ do
             release()
             return false
         end
-        local fov, mode = O("AA_Fov"), O("AA_Mode")
+        local fov, mode = AimView.fovRadius("AA"), O("AA_Mode")
+        if fov <= 0 then release(); return false end
         local camPos = Camera.CFrame.Position
         local part, currentScore
         if chosen and chosen.Parent then
@@ -47930,7 +47954,7 @@ do
         if origin then locked = step(dt, origin) else release() end
         if origin and (T("AA_On") or T("RB_On")) and T("AA_ShowFov") and not (aimAssist.IsSpectating and aimAssist.IsSpectating()) then
             local color = (locked and T("AA_FovLock")) and O("AA_FovLockCol") or O("AA_FovCol")
-            AimUI.ring("AA", true, origin.X, origin.Y, O("AA_Fov"), color, 0.9, false)
+            AimUI.ring("AA", true, origin.X, origin.Y, AimView.fovRadius("AA"), color, 0.9, false)
         else
             AimUI.ring("AA", false)
         end
