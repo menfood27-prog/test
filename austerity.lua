@@ -45986,6 +45986,11 @@ do
     controls:AddLabel("Use modes permitted in your session. Server permissions and place rules are not included in the supplied files.")
     local s = { char = nil, h = nil, root = nil, props = {}, collision = {}, parts = {}, carCollision = {}, carParts = {},
         motion = {}, mode = nil, tool = nil, up = {}, down = {}, focused = true, lastJump = 0 }
+    local function bodyMotionActive() return s.mode ~= nil end
+    Config.IsBodyMotionActive = bodyMotionActive
+    table.insert(Cleanup, function()
+        if Config.IsBodyMotionActive == bodyMotionActive then Config.IsBodyMotionActive = nil end
+    end)
     local ray, overlap = RaycastParams.new(), OverlapParams.new()
     ray.FilterType, overlap.FilterType = Enum.RaycastFilterType.Exclude, Enum.RaycastFilterType.Exclude
     ray.IgnoreWater, ray.RespectCanCollide, overlap.RespectCanCollide = true, true, true
@@ -46059,7 +46064,7 @@ do
             end
         end
     end
-    local function stop()
+    local function stop(keepAutoRotate)
         local wasFlying = s.mode == "fly"
         if s.mode == "carfly" then
             restoreCarCollision()
@@ -46074,7 +46079,8 @@ do
         end
         table.clear(s.up); table.clear(s.down)
         s.velocity, s.gyro, s.wallNormal, s.carSeat, s.carFling = nil, nil, nil, nil, nil
-        restore("AutoRotate"); restore("PlatformStand")
+        if not keepAutoRotate then restore("AutoRotate") end
+        restore("PlatformStand")
         if wasFlying and s.h and s.h.Parent and s.h.Health > 0 and not s.h.PlatformStand and not s.h.Sit then
             s.h:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
@@ -46357,7 +46363,9 @@ do
                 return
             end
         end
-        stop()
+        local spinControlsRotation = T("EX_Spin") and not T("MV_Fly") and not T("FL_CharFly")
+        stop(spinControlsRotation)
+        if spinControlsRotation then override("AutoRotate", false) end
         if active and T("MV_AutoJump") and h.FloorMaterial ~= Enum.Material.Air and os.clock() - s.lastJump >= 0.15
             and h:GetStateEnabled(Enum.HumanoidStateType.Jumping) then
             local mode = h:GetState()
@@ -52729,9 +52737,9 @@ end)()
         local report = spinDiagnostic
         if not report then return end
         spinDiagnostic = nil
-        local message = string.format("reason=%s; mode=%s; root=%s; samples=%d; writes=%d; max local look change=%.1f deg; off=%d; AutoRotate=%d; anchored=%d; seated=%d; flight=%d",
+        local message = string.format("reason=%s; mode=%s; root=%s; samples=%d; writes=%d; max local look change=%.1f deg; off=%d; AutoRotate=%d; anchored=%d; seated=%d; flight=%d; movement=%d",
             reason, report.mode, report.rootName, report.samples, report.writes, report.maxChange,
-            report.offSamples, report.autoRotateSamples, report.anchoredSamples, report.seatedSamples, report.flightSamples)
+            report.offSamples, report.autoRotateSamples, report.anchoredSamples, report.seatedSamples, report.flightSamples, report.movementSamples)
         print("[Austerity Anti-Aim diagnostic] " .. message)
         notify("Anti-Aim diagnostic", string.format("Local samples %d, writes %d, max step %.1f deg. Details in console; server hits not measured.", report.samples, report.writes, report.maxChange))
     end
@@ -52743,7 +52751,7 @@ end)()
         if not (char and hum and root) then notify("Anti-Aim diagnostic", "Character or root unavailable"); return end
         spinDiagnostic = { character = char, humanoid = hum, root = root, rootName = root.Name,
             mode = tostring(O("EX_SpinYaw") or "Spin"), started = os.clock(), samples = 0, writes = 0,
-            maxChange = 0, offSamples = 0, autoRotateSamples = 0, anchoredSamples = 0, seatedSamples = 0, flightSamples = 0 }
+            maxChange = 0, offSamples = 0, autoRotateSamples = 0, anchoredSamples = 0, seatedSamples = 0, flightSamples = 0, movementSamples = 0 }
         notify("Anti-Aim diagnostic", T("EX_Spin") and "Recording local rotation for 2 seconds" or "Spinbot is off; recording local state for 2 seconds")
     end
     local function sampleSpinDiagnostic(char, hum, root)
@@ -52767,6 +52775,7 @@ end)()
         if root.Anchored then report.anchoredSamples += 1 end
         if hum.Sit or hum.SeatPart then report.seatedSamples += 1 end
         if T("MV_Fly") or T("FL_CharFly") then report.flightSamples += 1 end
+        if Config.IsBodyMotionActive and Config.IsBodyMotionActive() then report.movementSamples += 1 end
         if os.clock() - report.started >= 2 then finishSpinDiagnostic("complete") end
     end
     local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval)
@@ -52830,7 +52839,10 @@ end)()
         end
 
          
-        if T("EX_Spin") and root and hum and hum.Health > 0 and not hum.Sit and not T("MV_Fly") and not T("FL_CharFly") then
+        if T("EX_Spin") and root and hum and hum.Health > 0 and not hum.Sit and not hum.SeatPart
+            and root.Name == "HumanoidRootPart" and root.Parent == char and not root.Anchored
+            and not T("MV_Fly") and not T("FL_CharFly")
+            and not (Config.IsBodyMotionActive and Config.IsBodyMotionActive()) then
             spinAngle = (spinAngle + dt * (O("EX_SpinSpeed") or 25) * 12) % 360
             pitchPhase = (pitchPhase + dt * (O("EX_PitchSpeed") or 120)) % 360
             local base, baseMode = 0, O("EX_SpinBase") or "World"
