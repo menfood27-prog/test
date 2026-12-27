@@ -41188,15 +41188,13 @@ guard("music", function()
 		task.delay(0.5, function() if HUD.On then requestSync() end end);
 	end);
 
-	seekHit.MouseButton1Click:Connect(function()
+	seekHit.InputBegan:Connect(function(input)
 		if not Playback.canSeek then return end;
-
-		local mouse = UserInputService:GetMouseLocation();
-		local at = track.AbsolutePosition.X;
+		if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end;
+		local x = input.UserInputType == Enum.UserInputType.Touch and input.Position.X or UserInputService:GetMouseLocation().X;
+		local at = screenAt(track).X;
 		local width = math.max(1, track.AbsoluteSize.X);
-
-		command("seek", math.clamp((mouse.X - at) / width, 0, 1));
-
+		command("seek", math.clamp((x - at) / width, 0, 1));
 		task.delay(0.4, function() if HUD.On then requestSync() end end);
 	end);
 
