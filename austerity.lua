@@ -50257,6 +50257,11 @@ end)()
         end
         return callbacks, state
     end
+    local function stopAutoFiring(reason)
+        if Toggles.TB_On then Toggles.TB_On:SetValue(false) end
+        if Toggles.RB_On then Toggles.RB_On:SetValue(false) end
+        notify("Triggerbot", reason)
+    end
     local lastTouchWarning = false
     local function touchShot(tool)
         local callbacks, state = resolveGunCallbacks(tool)
@@ -50274,9 +50279,7 @@ end)()
         local buffered = state.Buffered == true
         local up = pcall(callbacks.FireUp)
         if not down or not up then
-            if Toggles.TB_On then Toggles.TB_On:SetValue(false) end
-            if Toggles.RB_On then Toggles.RB_On:SetValue(false) end
-            notify("Triggerbot", "Touch firing stopped: gun callback failed.")
+            stopAutoFiring("Touch firing stopped: gun callback failed; release was attempted.")
             return false
         end
         return buffered
@@ -50440,7 +50443,12 @@ end)()
     end
     local held, releaseAt, target, targetSince, nextShot, nextReload = nil, 0, nil, 0, 0, 0
     local function release()
-        if held then pcall(function() held:Deactivate() end); held = nil end
+        if held then
+            local tool = held
+            held = nil
+            local ok = pcall(function() tool:Deactivate() end)
+            if not ok and not Unloaded then stopAutoFiring("Firing stopped: tool release failed.") end
+        end
     end
     local function canRun()
         if Unloaded or not (T("TB_On") or T("RB_On")) or Library.Toggled or UIS:GetFocusedTextBox() or not gameFocused() then return false end
@@ -50484,6 +50492,8 @@ end)()
             if ok then
                 held, releaseAt = tool, now + 0.08
                 nextShot = now + (O("TB_Interval") or 0.25)
+            else
+                stopAutoFiring("Firing stopped: tool activation failed.")
             end
         end
     end))
