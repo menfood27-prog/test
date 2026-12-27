@@ -44461,6 +44461,14 @@ local Library = setmetatable({ Options = {}, Scheme = {} }, {
         if key == "Toggled" then return NeverLose.Lib.shown == true end
     end,
 })
+Config.AimHold = { touch = nil, key = nil }
+function Config.AimHoldActive()
+    if Library.Toggled or UIS:GetFocusedTextBox() then
+        Config.AimHold.touch, Config.AimHold.key = nil, nil
+        return false
+    end
+    return Config.AimHold.touch ~= nil or Config.AimHold.key ~= nil
+end
 function Library:Notify(c) pcall(function() Notification.new({Title=c and c.Title or "Austerity", Content=c and c.Description or "", Duration=c and c.Time or 4}) end) end
 function Library:Toggle(v)
     local current = NeverLose.Lib.shown == true
@@ -44496,17 +44504,18 @@ local function attach(group, object)
         Options[id] = state
         if id == "SA_Key" then
             local element = group.tab:AddDropdown(id, {
-                Text = "Aim activation", Values = { "Always", "Right mouse held" }, Default = 1,
+                Text = "Aim activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1,
                 Callback = function(v) state.Value = v end,
             })
             function state:SetValue(v)
-                if v ~= "Always" and v ~= "Right mouse held" then return false end
+                if v ~= "Always" and v ~= "Right mouse held" and v ~= "Hold shortcut" then return false end
                 self.Value = v
                 if element and element.SetValue then element:SetValue(v) end
                 return true
             end
         end
         function state:GetState()
+            if self.Value == "Hold shortcut" then return Config.AimHoldActive() end
             return self.Value ~= "Right mouse held" or UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
         end
         return self
@@ -46244,6 +46253,7 @@ do
         { id = "Camera", label = "Camera", title = "Free camera", category = "movement", toggle = "FC_On" },
         { id = "Jump", label = "Jump", title = "Jump power", category = "movement", toggle = "MV_Jump" },
         { id = "AutoJump", label = "Auto jump", title = "Auto jump", category = "movement", toggle = "MV_AutoJump" },
+        { id = "AimHold", label = "Hold aim", title = "Aim / trigger hold", category = "aim", hold = true },
         { id = "Trigger", label = "Trigger", title = "Triggerbot", category = "aim", toggle = "TB_On" },
         { id = "Assist", label = "Aim assist", title = "Aim assist", category = "aim", toggle = "AA_On" },
         { id = "Aim", label = "Silent", title = "Silent aim", category = "aim", toggle = "SA_On" },
@@ -46361,7 +46371,10 @@ do
             and name ~= "LeftAlt" and name ~= "RightAlt" then return end
         for _, spec in ipairs(actions) do
             if O("KB_" .. spec.id) == name then
-                if spec.action and Config.Actions and Config.Actions[spec.action] then
+                if spec.hold then
+                    Config.AimHold.key = name
+                    break
+                elseif spec.action and Config.Actions and Config.Actions[spec.action] then
                     pcall(Config.Actions[spec.action])
                     break
                 elseif spec.toggle and Toggles[spec.toggle] then
@@ -46536,13 +46549,17 @@ do
         label.TextXAlignment, label.TextTruncate, label.Parent = Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd, button
         buttons[spec.id] = { button = button, stroke = stroke, dot = dot, label = label }
         button.InputBegan:Connect(function(input)
-            if not T("MB_Edit") or drag then return end
             if input.UserInputType ~= Enum.UserInputType.Touch and input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+            if spec.hold and not T("MB_Edit") and not Library.Toggled and T("MB_Show") and T("MB_" .. spec.id) then
+                if not Config.AimHold.touch then Config.AimHold.touch = input end
+                return
+            end
+            if not T("MB_Edit") or drag then return end
             local p = positions[spec.id]
             drag = { input = input, id = spec.id, start = input.Position, x = p.x, y = p.y }
         end)
         button.Activated:Connect(function()
-            if T("MB_Edit") or Library.Toggled then return end
+            if spec.hold or T("MB_Edit") or Library.Toggled then return end
             if spec.action and Config.Actions and Config.Actions[spec.action] then
                 pcall(Config.Actions[spec.action])
                  
@@ -46573,10 +46590,14 @@ do
         for _, spec in ipairs(actions) do if spec.id == drag.id then layoutButton(spec); break end end
     end))
     track(UIS.InputEnded:Connect(function(input)
-        if drag and input == drag.input then
-            drag = nil
-        end
+        if drag and input == drag.input then drag = nil end
+        local held = Config.AimHold.touch
+        if held and (input == held or (held.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseButton1)) then Config.AimHold.touch = nil end
+        local name = inputName(input)
+        if name and Config.AimHold.key == name then Config.AimHold.key = nil end
     end))
+    track(UIS.WindowFocusReleased:Connect(function() Config.AimHold.touch, Config.AimHold.key = nil, nil end))
     touchGroup:AddButton({ Text = "Arrange visible buttons", Func = function()
         drag = nil
         local index = 0
@@ -46602,13 +46623,15 @@ do
         if elapsed < 0.1 then return end
         elapsed = 0
         if not T("MB_Edit") then drag = nil end
+        if Library.Toggled or UIS:GetFocusedTextBox() then Config.AimHold.touch, Config.AimHold.key = nil, nil end
+        if not T("MB_Show") or not T("MB_AimHold") or T("MB_Edit") then Config.AimHold.touch = nil end
         local nowClk = os.clock()
         for _, spec in ipairs(actions) do
             local item = buttons[spec.id]
             local toggle = spec.toggle and Toggles[spec.toggle] or nil
             local isAction = spec.action ~= nil
             local flashing = item.flashUntil and nowClk < item.flashUntil
-            local on = (toggle and toggle.Value == true) or flashing
+            local on = (toggle and toggle.Value == true) or (spec.hold and Config.AimHoldActive()) or flashing
             item.button.Visible = T("MB_Show") and T("MB_" .. spec.id) and (not Library.Toggled or T("MB_Edit"))
             item.button.BackgroundTransparency = O("MB_Transparency") or 0.15
             item.label.TextTransparency = item.button.BackgroundTransparency
@@ -46627,7 +46650,10 @@ do
             layoutButton(spec)
         end
     end))
-    table.insert(Cleanup, function() screen:Destroy() end)
+    table.insert(Cleanup, function()
+        Config.AimHold.touch, Config.AimHold.key = nil, nil
+        screen:Destroy()
+    end)
 end
  
  
@@ -47307,7 +47333,7 @@ do
     settings:AddToggle("AA_On", { Text = "Enabled", Default = false })
     settings:AddDropdown("AA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
     settings:AddLabel("On mobile, aim uses the camera centre regardless of the selected type.")
-    settings:AddDropdown("AA_Activation", { Text = "Activation", Values = { "Always", "Right mouse held" }, Default = 1 })
+    settings:AddDropdown("AA_Activation", { Text = "Activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
     settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
     settings:AddDropdown("AA_Mode", { Text = "Target selection", Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Smart" }, Default = 1 })
     settings:AddSlider("AA_Fov", { Text = "FOV radius", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
@@ -47328,7 +47354,7 @@ do
     settings:AddToggle("AA_PingComp", { Text = "Add ping to prediction", Default = false })
     settings:AddToggle("AA_OnlyArmed", { Text = "Only while armed", Default = false })
     settings:AddToggle("AA_PauseMenu", { Text = "Pause while hub menu is open", Default = true })
-    settings:AddLabel("On touch devices choose Always; disable the toggle to stop.")
+    settings:AddLabel("On touch, choose Always or Hold shortcut; add the hold button in Keybind.")
     filters:AddToggle("AA_Wall", { Text = "Visible targets only", Default = true })
     filters:AddToggle("AA_Team", { Text = "Team check", Default = false })
     filters:AddToggle("AA_Forcefield", { Text = "Ignore forcefields", Default = true })
@@ -47475,6 +47501,7 @@ do
     local function step(dt, origin)
         if (aimAssist.IsSpectating and aimAssist.IsSpectating()) or not T("AA_On")
             or (O("AA_Activation") == "Right mouse held" and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
+            or (O("AA_Activation") == "Hold shortcut" and not Config.AimHoldActive())
             or UIS:GetFocusedTextBox() or (T("AA_PauseMenu") and Library.Toggled == true)
             or (T("AA_OnlyArmed") and not Config.IsArmed(LP)) then
             release()
@@ -49727,13 +49754,13 @@ end)()
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs" }, Default = 1 })
-    group:AddDropdown("TB_Activation", { Text = "Trigger activation", Values = { "Always", "Right mouse held" }, Default = 1 })
+    group:AddDropdown("TB_Activation", { Text = "Trigger activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
     group:AddToggle("TB_Team", { Text = "Trigger team check", Default = true })
     group:AddToggle("TB_SelectedOnly", { Text = "Selected player only", Default = false })
     group:AddSlider("TB_Reaction", { Text = "Reaction time", Default = 0.1, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Distance", { Text = "Maximum trigger distance", Default = 300, Min = 10, Max = 1000, Rounding = 0 })
-    group:AddLabel("Requires a focused game window and an equipped gun. On touch, select Always and enable the Trigger shortcut.", true)
+    group:AddLabel("Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Keybind.", true)
     group:AddLabel("Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.", true)
     group:AddLabel("If no focus API is available, interact with the game once after focusing it.", true)
     group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
@@ -49911,6 +49938,7 @@ end)()
         local ok, menuOpen = pcall(function() return GuiService.MenuIsOpen end)
         if ok and menuOpen then return false end
         if O("TB_Activation") == "Right mouse held" and (touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)) then return false end
+        if O("TB_Activation") == "Hold shortcut" and not Config.AimHoldActive() then return false end
         return touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
     track(RunService.Heartbeat:Connect(function()
