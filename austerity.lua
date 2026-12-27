@@ -53361,6 +53361,11 @@ end)()
         if type(dt) ~= "number" or dt ~= dt or dt <= 0 then return 0 end
         return math.min(forwardSpeed, force * math.min(dt, 0.1))
     end
+    local function boostDelta(multiplier, dt)
+        if type(multiplier) ~= "number" or multiplier ~= multiplier or multiplier <= 0 or multiplier == math.huge then return 0 end
+        if type(dt) ~= "number" or dt ~= dt or dt <= 0 then return 0 end
+        return multiplier * 1.65 * math.min(dt, 0.1) * 60
+    end
     local uiAcc, lastHealAt = 0, 0
     track(RunService.Heartbeat:Connect(function(dt)
         if Unloaded then return end
@@ -53408,7 +53413,7 @@ end)()
             if seat.Occupant == hum and not rp.Anchored and T("EX_CarBoost") and seat.ThrottleFloat ~= 0 and not braking then
                 local mult = O("EX_CarMult") or 1.4
                 local fwd = seat.CFrame.LookVector * seat.ThrottleFloat
-                rp.AssemblyLinearVelocity = rp.AssemblyLinearVelocity + fwd * (mult * 1.65)
+                rp.AssemblyLinearVelocity = rp.AssemblyLinearVelocity + fwd * boostDelta(mult, dt)
             end
         end
 
