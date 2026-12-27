@@ -51809,6 +51809,7 @@ end)()
     gFarm:AddToggle("AF_CamDown", { Text = "Top-down camera on pickup", Default = true })
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
     gFarm:AddToggle("AF_Return", { Text = "Return to Safe Spot after grab", Default = false })
+    gFarm:AddLabel("The list shows loaded templates and observed tools. Older saved names remain selectable.", true)
 
     local selectedFarm = {}
     local keptWeapons = {}
@@ -51891,6 +51892,9 @@ end)()
     local function toolLabel(tool)
         local dn = tool:GetAttribute("DisplayName")
         return (type(dn) == "string" and dn ~= "") and dn or tool.Name
+    end
+    local function farmToolSelected(tool)
+        return selectedFarm[toolLabel(tool)] == true or selectedFarm[tool.Name] == true
     end
 
     local keepList, keepRows = nil, {}
@@ -52085,7 +52089,7 @@ end)()
             if not obj then return end
             if obj:IsA("Tool") then
                 local lbl = toolLabel(obj)
-                if lbl ~= "" and not samples[lbl] then
+                if lbl ~= "" and (not samples[lbl] or not samples[lbl]:IsA("Tool")) then
                     if obj:FindFirstChildWhichIsA("BasePart", true) then
                         samples[lbl] = obj
                     else
@@ -52098,9 +52102,10 @@ end)()
         ensureGroundTracking()
         pcall(scanGroundNow)
         if not Config.ItemCatalogBuilt then Config.RebuildItemCatalog() end
-        for name, tpl in pairs(Config.ItemTemplateCache) do
-            if tpl and tpl.Parent and not samples[name] then
-                samples[name] = tpl
+        for _, tpl in pairs(Config.ItemTemplateCache) do
+            if tpl and tpl.Parent then
+                local label = toolLabel(tpl)
+                if label ~= "" and (not samples[label] or (tpl:IsA("Tool") and not samples[label]:IsA("Tool"))) then samples[label] = tpl end
             end
         end
         for tool in pairs(Ground.known) do consider(tool) end
@@ -52323,8 +52328,7 @@ end)()
                         local bestTool, bestPart, bestDist, blockedOwner = nil, nil, math.huge, false
                         for tool in pairs(Ground.known) do
                             if isGroundTool(tool) and os.clock() >= (failedUntil[tool] or 0) then
-                                local lbl = toolLabel(tool)
-                                if T("AF_All") or selectedFarm[lbl] or isConfiguredPistol(tool, pistolDefinitions) then
+                                if T("AF_All") or farmToolSelected(tool) or isConfiguredPistol(tool, pistolDefinitions) then
                                     local owner = tool:GetAttribute("OwnerOnly")
                                     if type(owner) == "number" and owner ~= LP.UserId then
                                         blockedOwner = true
