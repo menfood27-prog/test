@@ -6373,6 +6373,11 @@ function visualsui:window(cfg)
 			}, items)
 
 			local sec = { panel = panel, items = items, n = 0, open = true }
+			function sec:registerExternalRow(frame, name)
+				self.n += 1
+				frame.LayoutOrder = self.n
+				table.insert(seek.rows, { row = frame, name = tostring(name or "") })
+			end
 
 			conn(items:GetPropertyChangedSignal("AbsoluteSize"), function()
 				if sec.open and not sec.glide then
@@ -16073,15 +16078,27 @@ local function makeRow(section, caption)
 		local frame = Instance.new("Frame");
 		frame.Name = NeverLose.RandomString();
 		frame.BackgroundTransparency = 1;
-		frame.Size = UDim2.new(1, 0, 0, 26);
+		frame.Size = UDim2.new(1, 0, 0, 50);
+		frame.ZIndex = 5;
+		if type(section.__sec.registerExternalRow) == "function" then
+			section.__sec:registerExternalRow(frame, caption);
+		end;
 		frame.Parent = host;
+		recordSearch(section, caption, cfg.Flag, "input");
+		local title = Instance.new("TextLabel");
+		title.BackgroundTransparency = 1;
+		title.Position, title.Size = UDim2.fromOffset(4, 0), UDim2.new(1, -8, 0, 18);
+		title.Font, title.TextSize, title.TextColor3 = Enum.Font.GothamMedium, 11, lib.theme.text;
+		title.Text, title.TextXAlignment, title.TextTruncate = caption, Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd;
+		title.ZIndex, title.Parent = 6, frame;
 
 		local box = Instance.new("TextBox");
 		box.Name = "Input";
 		box.BackgroundColor3 = lib.theme.head;
 		box.BorderSizePixel = 0;
-		box.Position = UDim2.new(0, 4, 0, 3);
-		box.Size = UDim2.new(1, -8, 0, 20);
+		box.Position = UDim2.fromOffset(4, 20);
+		box.Size = UDim2.new(1, -8, 0, 26);
+		box.ZIndex = 6;
 		box.Font = Enum.Font.GothamMedium;
 		box.TextSize = 12;
 		box.TextColor3 = lib.theme.text;
@@ -16147,6 +16164,7 @@ local function makeRow(section, caption)
 
 		function nested:AddButton(cfg)
 			cfg = cfg or {};
+			recordSearch(nested, cfg.Name or "Button", cfg.Flag, "button");
 
 			panel:button({ name = cfg.Name or "Button", icon = cfg.Icon and NeverLose.IconName(cfg.Icon) or nil, callback = cfg.Callback });
 
@@ -50296,6 +50314,35 @@ local function ensureEffectsHook()
     end
     end)
 end
+function BT.projectVisible(camera, from, to)
+    local a, b = camera:WorldToViewportPoint(from), camera:WorldToViewportPoint(to)
+    local near = 0.1
+    if a.Z ~= a.Z or b.Z ~= b.Z or math.abs(a.Z) == math.huge or math.abs(b.Z) == math.huge then return nil end
+    if a.Z < near and b.Z < near then return nil end
+    local endInFront = b.Z >= near
+    if a.Z < near then
+        local t = (near - a.Z) / (b.Z - a.Z)
+        a = camera:WorldToViewportPoint(from:Lerp(to, t))
+    elseif b.Z < near then
+        local t = (near - a.Z) / (b.Z - a.Z)
+        b = camera:WorldToViewportPoint(from:Lerp(to, t))
+    end
+    local width, height = camera.ViewportSize.X, camera.ViewportSize.Y
+    local x0, y0, x1, y1 = a.X, a.Y, b.X, b.Y
+    local function finite(v) return type(v) == "number" and v == v and math.abs(v) < math.huge end
+    if not (finite(width) and finite(height) and width > 0 and height > 0
+        and finite(x0) and finite(y0) and finite(x1) and finite(y1)) then return nil end
+    local endpointVisible = endInFront and x1 >= 0 and x1 <= width and y1 >= 0 and y1 <= height
+    local dx, dy, lo, hi = x1 - x0, y1 - y0, 0, 1
+    local function edge(p, q)
+        if p == 0 then return q >= 0 end
+        local t = q / p
+        if p < 0 then lo = math.max(lo, t) else hi = math.min(hi, t) end
+        return lo <= hi
+    end
+    if not (edge(-dx, x0) and edge(dx, width - x0) and edge(-dy, y0) and edge(dy, height - y0)) then return nil end
+    return Vector2.new(x0 + lo * dx, y0 + lo * dy), Vector2.new(x0 + hi * dx, y0 + hi * dy), endpointVisible
+end
 local function updateBullets()
     if not T("BT_On") then
         for i = 1, #BT.lines do BT.lines[i].Visible = false; BT.dots[i].Visible = false end
@@ -50351,17 +50398,15 @@ local function updateBullets()
     for idx, seg in ipairs(BT.segs) do
         local line, dot = BT.lines[idx], BT.dots[idx]
         if not line then break end
-        local a = Camera:WorldToViewportPoint(seg.from)
-        local b = Camera:WorldToViewportPoint(seg.to)
-        local show = a.Z > 0 and b.Z > 0
-        line.Visible, dot.Visible = show, false
-        if show then
+        local a, b, endpointVisible = BT.projectVisible(Camera, seg.from, seg.to)
+        line.Visible, dot.Visible = a ~= nil, false
+        if a then
             local alpha = T("BT_Fade") and math.clamp(1 - (now - seg.t) / life, 0.05, 1) or 1
             local col = seg.own and O("BT_ColOwn") or O("BT_ColOther")
-            line.From, line.To = Vector2.new(a.X, a.Y), Vector2.new(b.X, b.Y)
+            line.From, line.To = a, b
             line.Color, line.Thickness, line.Transparency = col, O("BT_Thick"), alpha
-            if T("BT_Dot") then
-                dot.Position, dot.Color, dot.Radius, dot.Transparency = Vector2.new(b.X, b.Y), col, O("BT_DotSize"), alpha
+            if T("BT_Dot") and endpointVisible then
+                dot.Position, dot.Color, dot.Radius, dot.Transparency = b, col, O("BT_DotSize"), alpha
                 dot.Visible = true
             end
         end
@@ -53548,6 +53593,9 @@ end)()
         { id = "PR_On", name = "Money Printer ESP", tag = "World" },
         { id = "GI_On", name = "Ground Items ESP", tag = "World" },
         { id = "BT_On", name = "Bullet Tracers", tag = "ESP" },
+        { id = "AR_AutoTP", name = "Follow Wanted Player", tag = "TP" },
+        { id = "AR_AutoArrest", name = "Auto Arrest (Experimental)", tag = "TP" },
+        { id = "HM_ArrayList", name = "Enabled Functions List", tag = "HUD" },
         { id = "MV_Fly", name = "Flight (Fly)", tag = "Move" },
         { id = "MV_CarFly", name = "Vehicle Flight (CarFly)", tag = "Move" },
         { id = "MV_Noclip", name = "Noclip (Pass Walls)", tag = "Move" },
@@ -53601,10 +53649,11 @@ end)()
             local ok, value = pcall(NeverLose.Lib.Translate, NeverLose.Lib, item.name)
             if ok and type(value) == "string" then translated = value end
         end
-        return searchFold(item.name):find(query, 1, true) ~= nil
-            or searchFold(translated):find(query, 1, true) ~= nil
-            or searchFold(item.path):find(query, 1, true) ~= nil
-            or searchFold(item.flag):find(query, 1, true) ~= nil
+        local haystack = searchFold(table.concat({ item.name or "", translated or "", item.path or "", item.flag or "" }, " "))
+        for word in query:gmatch("%S+") do
+            if not haystack:find(word, 1, true) then return false end
+        end
+        return true
     end
     if gSearch.tab and gSearch.tab.Container then
         local wrap = Instance.new("Frame")
@@ -53671,6 +53720,14 @@ end)()
                 if a.path == b.path then return a.name < b.name end
                 return a.path < b.path
             end)
+            if #found == 0 then
+                local empty = Instance.new("TextLabel")
+                empty.LayoutOrder, empty.Size, empty.BackgroundTransparency = 1, UDim2.new(1, -6, 0, 32), 1
+                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, 11, MUTED
+                empty.Text = "No matches; try a shorter or different search."
+                empty.Parent = sf
+                matches[#matches + 1] = empty
+            end
             for i = 1, math.min(#found, 60) do
                 local item = found[i]
                 local button = Instance.new("TextButton")

@@ -1,5 +1,15 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: search and tracers
+
+The user asked to continue the wider Austerity work. Starting from commit `9de6e377f2b5aaf33b68cbf8aa0b3f1e820a72ec`, the feature search was extended to include text inputs and nested buttons. Text inputs now have a persistent label, a larger touch target, and participate in native page search ordering/filtering. Quick search matches multiple words across the name, translated name, path and flag, reports an empty result, and includes quick entries for wanted follow, experimental auto arrest and the active-functions list. UI behavior still requires live testing on phone and PC.
+
+The 2D bullet tracer now clips the visible segment to a near plane and the viewport instead of hiding the entire line when one endpoint is behind the camera. Its endpoint dot is shown only when the real endpoint is on screen and in front. The 3D tracer and origin-based ownership heuristic remain unchanged; the game files' `Effects.Tracer` call does not itself provide a verified owner. Visual appearance, device performance and actual game behavior are not tested.
+
+Validation for this change: from `project`, both `../.luau-build/luau-compile --null -O0 austerity.lua` and `../.luau-build/luau-compile --null -O1 austerity.lua` returned 0; `git diff --check` returned 0. Temporary Luau mock checks passed nine projection scenarios, seven search-matching scenarios and three search-registration scenarios. They do not substitute for Roblox testing.
+
+The original wider list includes sky persistence, sounds, ESP, item farming, menu/mobile controls, transport and other features. Their current runtime status has not been fully audited, so no overall completion percentage is established. The previously reported sounds and sky issues remain to be verified against a live session. The included game archive is `readyall(1).zip` (SHA-256 `d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c`), including `ReplicatedStorage/0285_Controller.ModuleScript.lua` and `0284_Effects.ModuleScript.lua` for tracer call/implementation evidence.
+
 ## Request
 
 Improve auto arrest, follow wanted players by teleport until arrest, and provide an adjustable distance initially described as 100 studs. The user clarified that teleport should continue until arrest and described equipping handcuffs and holding mouse or touch until the arrest circle fills. Whether the distance controls target search, handcuff range, or both is awaiting their answer.
