@@ -45280,32 +45280,52 @@ function Config.GetAllVehicleNames()
 end
 Config.ItemTemplateCache = {}
 Config.ItemCatalogBuilt = false
+local itemTemplateWatches = {}
 function Config.RebuildItemCatalog()
     local function reg(obj)
         if not obj then return end
-        if obj:IsA("Tool") or (obj:IsA("Model") and obj:FindFirstChildWhichIsA("BasePart", true)) then
+        local isTool = obj:IsA("Tool")
+        local isModel = obj:IsA("Model")
+        if isModel then
+            local pn = obj.Parent and obj.Parent.Name:lower() or ""
+            if not (pn:find("gun", 1, true) or pn:find("weapon", 1, true) or pn:find("tool", 1, true)
+                or pn:find("item", 1, true) or pn:find("model", 1, true) or pn:find("view", 1, true)) then return end
+        end
+        if isTool or isModel then
             local dn = obj:GetAttribute("DisplayName")
             local n1 = obj.Name
             local n2 = (type(dn) == "string" and dn ~= "") and dn or nil
             if obj:FindFirstChildWhichIsA("BasePart", true) then
-                if n1 ~= "" and not Config.ItemTemplateCache[n1] then Config.ItemTemplateCache[n1] = obj end
-                if n2 and not Config.ItemTemplateCache[n2] then Config.ItemTemplateCache[n2] = obj end
+                local function update(name)
+                    if not name or name == "" then return end
+                    local old = Config.ItemTemplateCache[name]
+                    local oldHasParts = old and old.Parent and old:FindFirstChildWhichIsA("BasePart", true) ~= nil
+                    if not oldHasParts or (isTool and not old:IsA("Tool")) then Config.ItemTemplateCache[name] = obj end
+                end
+                update(n1); update(n2)
             end
         end
+    end
+    for name, item in pairs(Config.ItemTemplateCache) do
+        if not item or not item.Parent then Config.ItemTemplateCache[name] = nil end
     end
     for _, svcName in ipairs({ "ReplicatedStorage", "StarterPack", "Lighting" }) do
         pcall(function()
             local rootSvc = game:GetService(svcName)
+            if not itemTemplateWatches[rootSvc] then
+                itemTemplateWatches[rootSvc] = track(rootSvc.DescendantAdded:Connect(function(added)
+                    pcall(function()
+                        local current = added
+                        for _ = 1, 12 do
+                            if not current or current == rootSvc then break end
+                            if current:IsA("Tool") or current:IsA("Model") then reg(current) end
+                            current = current.Parent
+                        end
+                    end)
+                end))
+            end
             for _, d in ipairs(rootSvc:GetDescendants()) do
-                if d:IsA("Tool") then
-                    reg(d)
-                elseif d:IsA("Model") and d.Parent then
-                    local pn = d.Parent.Name:lower()
-                    if pn:find("gun", 1, true) or pn:find("weapon", 1, true) or pn:find("tool", 1, true)
-                        or pn:find("item", 1, true) or pn:find("model", 1, true) or pn:find("view", 1, true) then
-                        reg(d)
-                    end
-                end
+                if d:IsA("Tool") or d:IsA("Model") then reg(d) end
             end
         end)
     end
@@ -45315,10 +45335,10 @@ function Config.GetItemTemplate(name)
     if type(name) ~= "string" or name == "" then return nil end
     if not Config.ItemCatalogBuilt then Config.RebuildItemCatalog() end
     local hit = Config.ItemTemplateCache[name]
-    if hit and hit.Parent then return hit end
+    if hit and hit.Parent and hit:FindFirstChildWhichIsA("BasePart", true) then return hit end
     local low = name:lower()
     for k, v in pairs(Config.ItemTemplateCache) do
-        if k:lower() == low and v and v.Parent then return v end
+        if k:lower() == low and v and v.Parent and v:FindFirstChildWhichIsA("BasePart", true) then return v end
     end
     return nil
 end
@@ -52002,6 +52022,13 @@ end)()
         return row
     end
 
+    local function preparePreviewRetry(row, sample)
+        local hasParts = sample and sample:FindFirstChildWhichIsA("BasePart", true) ~= nil or false
+        if row.previewSource ~= sample or row.previewHasParts ~= hasParts then
+            row.previewSource, row.previewHasParts, row.nextPreviewAttempt = sample, hasParts, 0
+        end
+    end
+
     refreshKeepList = function()
         if not keepList then return end
         local inv = {}
@@ -52038,6 +52065,7 @@ end)()
             if not keepRows[name] then keepRows[name] = makeKeepRow(name, item.display) end
             local row = keepRows[name]
             row.btn.LayoutOrder, row.lbl.Text = index, item.display
+            if item.sample and not row.hasModel then preparePreviewRetry(row, item.sample) end
             if item.sample and not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
                 previewBudget = previewBudget - 1
                 local ok, rendered = pcall(Config.RenderModelViewport, row.view, item.sample, nil, 32, { fov = 34, zoom = 1.04 })
@@ -52115,6 +52143,7 @@ end)()
                         for name, sample in pairs(samples) do
                             if not farmCards[name] then farmCards[name] = makeFarmCard(name) end
                             local card = farmCards[name]
+                            if not card.hasModel then preparePreviewRetry(card, sample) end
                             if not card.hasModel and previewBudget > 0 and now >= (card.nextPreviewAttempt or 0) then
                                 previewBudget = previewBudget - 1
                                 local ok, rendered = pcall(Config.RenderModelViewport, card.view, sample, nil, 32, { fov = 34, zoom = 1.04 })
