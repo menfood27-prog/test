@@ -52037,6 +52037,13 @@ end)()
     gMove:AddSlider("EX_DashDist", { Text = "Dash distance", Default = 28, Min = 8, Max = 65, Rounding = 0, Suffix = " st" })
     gMove:AddToggle("EX_Spin", { Text = "Spinbot (Anti-Aim Y-spin)", Default = false })
     gMove:AddSlider("EX_SpinSpeed", { Text = "Spin speed", Default = 25, Min = 5, Max = 90, Rounding = 0 })
+    gMove:AddDropdown("EX_SpinBase", { Text = "Orientation base", Values = { "World", "Camera", "Nearest player" }, Default = 1 })
+    gMove:AddDropdown("EX_SpinYaw", { Text = "Horizontal orientation", Values = { "Spin", "Backward", "Jitter" }, Default = 1 })
+    gMove:AddSlider("EX_SpinJitter", { Text = "Jitter interval", Default = 0.4, Min = 0.1, Max = 2, Rounding = 1, Suffix = " s" })
+    gMove:AddDropdown("EX_SpinPitch", { Text = "Vertical orientation", Values = { "None", "Up", "Down", "Spin" }, Default = 1 })
+    gMove:AddSlider("EX_PitchAngle", { Text = "Vertical angle", Default = 45, Min = 0, Max = 80, Rounding = 0, Suffix = " deg" })
+    gMove:AddSlider("EX_PitchSpeed", { Text = "Vertical spin speed", Default = 120, Min = 0, Max = 720, Rounding = 0, Suffix = " deg/s" })
+    gMove:AddLabel("Changes local body orientation. Server replication and camera behaviour are not confirmed.", true)
     gMove:AddToggle("EX_HitSound", { Text = "Hitmarker sound on target hit", Default = true })
 
      
@@ -52187,7 +52194,27 @@ end)()
     local lastAimPlr, lastAimHp = nil, nil
 
      
-    local spinAngle, slowTick, knownWanted = 0, 0, {}
+    local spinAngle, pitchPhase, slowTick, knownWanted = 0, 0, 0, {}
+    local nearestSpinPlayer, nextSpinScan, tiltedRoot = nil, 0, nil
+    local function spinAngles(yaw, phase, base, yawMode, pitchMode, pitchRange, now, jitterInterval)
+        local offset = yawMode == "Backward" and 180 or (yawMode == "Jitter" and (math.floor(now / jitterInterval) % 2 == 0 and 90 or -90) or yaw)
+        local pitch = pitchMode == "Up" and pitchRange or (pitchMode == "Down" and -pitchRange
+            or (pitchMode == "Spin" and math.sin(math.rad(phase)) * pitchRange or 0))
+        return math.rad(pitch), base + math.rad(offset)
+    end
+    local function restoreSpinPitch(root, hum)
+        if not tiltedRoot then return end
+        local old = tiltedRoot
+        tiltedRoot = nil
+        if old ~= root or not root or not root.Parent or not hum or hum.Health <= 0 or hum.Sit or T("MV_Fly") or T("FL_CharFly") then return end
+        local look = root.CFrame.LookVector
+        local flat = Vector3.new(look.X, 0, look.Z)
+        if flat.Magnitude > 0.001 then root.CFrame = CFrame.lookAt(root.Position, root.Position + flat.Unit) end
+    end
+    table.insert(Cleanup, function()
+        local char = LP.Character
+        restoreSpinPitch(rigRoot(char), char and char:FindFirstChildOfClass("Humanoid"))
+    end)
     track(RunService.Heartbeat:Connect(function(dt)
         if Unloaded then return end
         local char = LP.Character
@@ -52225,9 +52252,48 @@ end)()
         end
 
          
-        if T("EX_Spin") and root and hum and hum.Health > 0 and not hum.Sit and not T("MV_Fly") then
+        if T("EX_Spin") and root and hum and hum.Health > 0 and not hum.Sit and not T("MV_Fly") and not T("FL_CharFly") then
             spinAngle = (spinAngle + dt * (O("EX_SpinSpeed") or 25) * 12) % 360
-            root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, math.rad(spinAngle), 0)
+            pitchPhase = (pitchPhase + dt * (O("EX_PitchSpeed") or 120)) % 360
+            local base, baseMode = 0, O("EX_SpinBase") or "World"
+            if baseMode == "Camera" and Camera then
+                local _, yaw = Camera.CFrame:ToOrientation()
+                base = yaw
+            elseif baseMode == "Nearest player" then
+                if os.clock() >= nextSpinScan then
+                    nextSpinScan = os.clock() + 0.25
+                    local nearestDistance = math.huge
+                    nearestSpinPlayer = nil
+                    for _, player in ipairs(Players:GetPlayers()) do
+                        local target = player ~= LP and player.Character and rigRoot(player.Character)
+                        local targetHealth = player ~= LP and player.Character and getHealth(player.Character)
+                        if target and targetHealth and targetHealth > 0 then
+                            local distance = (target.Position - root.Position).Magnitude
+                            if distance == distance and distance < nearestDistance then
+                                nearestSpinPlayer, nearestDistance = player, distance
+                            end
+                        end
+                    end
+                end
+                local otherChar = nearestSpinPlayer and nearestSpinPlayer.Parent and nearestSpinPlayer.Character
+                local otherHealth = otherChar and getHealth(otherChar)
+                local other = otherHealth and otherHealth > 0 and rigRoot(otherChar) or nil
+                if other then
+                    local delta = other.Position - root.Position
+                    local flat = Vector3.new(delta.X, 0, delta.Z)
+                    if flat.Magnitude > 0.001 then
+                        local _, yaw = CFrame.lookAt(root.Position, root.Position + flat.Unit):ToOrientation()
+                        base = yaw
+                    end
+                end
+            end
+            local pitchMode = O("EX_SpinPitch") or "None"
+            if pitchMode == "None" then restoreSpinPitch(root, hum) else tiltedRoot = root end
+            local pitch, yaw = spinAngles(spinAngle, pitchPhase, base, O("EX_SpinYaw") or "Spin", pitchMode,
+                O("EX_PitchAngle") or 45, os.clock(), math.max(0.1, O("EX_SpinJitter") or 0.4))
+            root.CFrame = CFrame.new(root.Position) * CFrame.Angles(0, yaw, 0) * CFrame.Angles(pitch, 0, 0)
+        else
+            restoreSpinPitch(root, hum)
         end
 
          
