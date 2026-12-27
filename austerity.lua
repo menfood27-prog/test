@@ -52155,8 +52155,17 @@ end)()
 
     local keepList, keepRows = nil, {}
     local function refreshKeepList() end
+    local keepFilterGeneration = 0
 
     gKeep:AddLabel("Keep marks items in this script's local selection. Use Store confirmed pickups to request game storage.", true)
+    gKeep:AddInput("AF_KeepFilter", { Text = "Search keep items", Default = "", Placeholder = "Item name",
+        Callback = function()
+            keepFilterGeneration += 1
+            local generation = keepFilterGeneration
+            task.delay(0.15, function()
+                if not Unloaded and generation == keepFilterGeneration then refreshKeepList() end
+            end)
+        end })
     gKeep:AddButton({ Text = "Save held item (in hands)", Func = function()
         local char = LP.Character
         local held = char and char:FindFirstChildWhichIsA("Tool")
@@ -52286,6 +52295,7 @@ end)()
         local hasParts = sample and sample:FindFirstChildWhichIsA("BasePart", true) ~= nil or false
         if row.previewSource ~= sample or row.previewHasParts ~= hasParts then
             row.previewSource, row.previewHasParts, row.nextPreviewAttempt = sample, hasParts, 0
+            row.hasModel = false
         end
     end
 
@@ -52319,14 +52329,21 @@ end)()
         local names = {}
         for name in pairs(inv) do names[#names + 1] = name end
         table.sort(names)
+        local function fold(value)
+            if type(NeverLose.Lib.LocaleLower) == "function" then return NeverLose.Lib:LocaleLower(value) end
+            return string.lower(tostring(value or ""))
+        end
+        local filter = fold(O("AF_KeepFilter") or ""):match("^%s*(.-)%s*$") or ""
         local previewBudget, now = 8, os.clock()
         for index, name in ipairs(names) do
             local item = inv[name]
             if not keepRows[name] then keepRows[name] = makeKeepRow(name, item.display) end
             local row = keepRows[name]
             row.btn.LayoutOrder, row.lbl.Text = index, item.display
-            if item.sample and not row.hasModel then preparePreviewRetry(row, item.sample) end
-            if item.sample and not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
+            row.btn.Visible = filter == "" or fold(name):find(filter, 1, true) ~= nil
+                or fold(item.display):find(filter, 1, true) ~= nil
+            if item.sample then preparePreviewRetry(row, item.sample) end
+            if row.btn.Visible and item.sample and not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
                 previewBudget = previewBudget - 1
                 local ok, rendered = pcall(Config.RenderModelViewport, row.view, item.sample, nil, 32, { fov = 34, zoom = 1.04 })
                 row.hasModel = ok and rendered == true
@@ -52419,7 +52436,7 @@ end)()
                         for name, sample in pairs(samples) do
                             if not farmCards[name] then farmCards[name] = makeFarmCard(name) end
                             local card = farmCards[name]
-                            if not card.hasModel then preparePreviewRetry(card, sample) end
+                            preparePreviewRetry(card, sample)
                             if not card.hasModel and previewBudget > 0 and now >= (card.nextPreviewAttempt or 0) then
                                 previewBudget = previewBudget - 1
                                 local ok, rendered = pcall(Config.RenderModelViewport, card.view, sample, nil, 32, { fov = 34, zoom = 1.04 })
