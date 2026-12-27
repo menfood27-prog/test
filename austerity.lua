@@ -50033,7 +50033,13 @@ local function btEnsurePool()
     end)
     if not ok then
         btClearPool()
-        BT.nextPoolProbe = os.clock() + 5
+        local switched = false
+        if not player_uses_gui then
+            local probe = recoverPlayerRenderer("tracer Drawing allocation failed")
+            switched = probe ~= nil and player_drawing_available
+            if probe then pcall(destroyObj, probe) end
+        end
+        BT.nextPoolProbe = os.clock() + (switched and 0 or 5)
     end
 end
 local function btAdd(from, to)
