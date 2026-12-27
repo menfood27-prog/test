@@ -46520,6 +46520,13 @@ do
         { id = "CarBoost", label = "CarSpd", title = "Vehicle Speed Boost", category = "movement", toggle = "EX_CarBoost" },
         { id = "CarBrake", label = "Brake", title = "Vehicle Quick Brake", category = "movement", toggle = "EX_CarBrake" },
         { id = "ArrayList", label = "Modules", title = "Active Modules HUD", category = "visual", toggle = "HM_ArrayList" },
+        { id = "AntiFling", label = "No fling", title = "Anti-Fling protection", category = "movement", toggle = "FL_AntiFling" },
+        { id = "HipHeight", label = "Height", title = "Override hip height", category = "movement", toggle = "MV_HipHeight" },
+        { id = "XRay", label = "X-Ray", title = "World X-Ray", category = "visual", toggle = "VC_Xray" },
+        { id = "BodyAura", label = "Aura", title = "Body aura", category = "visual", toggle = "CFX_Aura" },
+        { id = "WorldTint", label = "Tint", title = "Custom world tint", category = "visual", toggle = "VW_AmbientOn" },
+        { id = "WorldShift", label = "Color", title = "Custom color shift", category = "visual", toggle = "VW_ColorShiftOn" },
+        { id = "WorldBrightness", label = "Light", title = "Override world brightness", category = "visual", toggle = "VW_BrightnessOn" },
     }
     local names, byTitle = {}, {}
     for _, spec in ipairs(actions) do table.insert(names, spec.title); byTitle[spec.title] = spec end
