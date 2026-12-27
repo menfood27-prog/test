@@ -46840,11 +46840,11 @@ end
  
 function AimMath.score(mode, screenDist, fov, worldDist, hp, maxHp)
     if mode == "Closest distance" then return worldDist end
-    if mode == "Lowest health" then return hp end
+    if mode == "Lowest health" then return hp or math.huge end
     if mode == "Smart" then
         local s = AimMath.clamp(screenDist / math.max(fov, 1), 0, 2)
         local d = AimMath.clamp(worldDist / 300, 0, 1)
-        local h = AimMath.clamp(hp / math.max(maxHp or 100, 1), 0, 1)
+        local h = hp and AimMath.clamp(hp / math.max(maxHp or 100, 1), 0, 1) or 0.5
         return s * 0.6 + d * 0.25 + h * 0.15
     end
     return screenDist
@@ -47141,7 +47141,7 @@ function SA.RayPoint(origin, direction)
     return Vector2.new(sp.X, sp.Y)
 end
 local AIM_LIMBS = {
-    ["Left arm"] = { "LeftUpperArm", "Left Arm" }, ["Right arm"] = { "RightUpperArm", "Right Arm" },
+    ["Left arm"] = { "LeftUpperArm", "Left Arm", "LeftArm" }, ["Right arm"] = { "RightUpperArm", "Right Arm", "RightArm" },
     ["Left leg"] = { "LeftUpperLeg", "Left Leg" }, ["Right leg"] = { "RightUpperLeg", "Right Leg" },
 }
 local function partFor(char)
@@ -47161,7 +47161,7 @@ local function partFor(char)
     end
     local part
     if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-    elseif AIM_LIMBS[name] then part = char:FindFirstChild(AIM_LIMBS[name][1]) or char:FindFirstChild(AIM_LIMBS[name][2])
+    elseif AIM_LIMBS[name] then for _, limb in ipairs(AIM_LIMBS[name]) do part = char:FindFirstChild(limb); if part then break end end
     else part = char:FindFirstChild(name) end
     if part and part:IsA("BasePart") then return part end
 end
@@ -47445,6 +47445,7 @@ do
     local compatibility = Tabs.Assist:AddRightGroupbox("Game aim compatibility", "settings")
     settings:AddToggle("AA_On", { Text = "Enabled", Default = false })
     settings:AddDropdown("AA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
+    settings:AddDropdown("AA_Targets", { Text = "Aim targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     settings:AddLabel("On mobile, aim uses the camera centre regardless of the selected type.")
     settings:AddDropdown("AA_Activation", { Text = "Activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
     settings:AddDropdown("AA_Part", { Text = "Target part", Values = { "Head", "Torso", "HumanoidRootPart", "Nearest to crosshair", "Best visible", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
@@ -47474,6 +47475,7 @@ do
     filters:AddToggle("AA_Sticky", { Text = "Keep target while valid", Default = false })
     filters:AddLabel("No script distance limit; normal target and visibility filters apply.")
     filters:AddLabel("Player exclusions and the aim whitelist also apply here.")
+    filters:AddLabel("Dummies must be loaded, tagged TrainingDummy and inside Buildables. Unknown dummy health is not displayed.", true)
     compatibility:AddToggle("AA_DisableGameAssist", { Text = "Disable game assist while aiming", Default = true })
     compatibility:AddLabel("Restores game settings when aim is disabled or the hub unloads.")
     local originBox = Tabs.Assist:AddRightGroupbox("Aim origin (both aim modes)", "crosshair")
@@ -47566,22 +47568,45 @@ do
     local function namedPart(char, name)
         local part
         if name == "Torso" then part = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-        elseif AIM_LIMBS[name] then part = char:FindFirstChild(AIM_LIMBS[name][1]) or char:FindFirstChild(AIM_LIMBS[name][2])
+        elseif AIM_LIMBS[name] then for _, limb in ipairs(AIM_LIMBS[name]) do part = char:FindFirstChild(limb); if part then break end end
         else part = char:FindFirstChild(name) end
         if part and part:IsA("BasePart") then return part end
     end
     function aimAssist.Hide()
         AimUI.ring("AA", false)
-        aimAssist.Target, aimAssist.TargetPart = nil, nil
+        aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = nil, nil, nil, nil
     end
-     
-     
-    local function targetPart(player, origin, fov)
-        local char = player.Character
-        if not char or not char.Parent or isExcluded(player) or isAimWhitelisted(player) then return end
-        if not Config.PassesRoleAimFilter(player) then return end
+
+    local collections = svc("CollectionService")
+    local cachedDummies, nextDummyScan = {}, 0
+    local function isDummy(candidate)
+        return candidate and candidate:IsA("Model") and candidate.Parent and candidate.Parent.Name == "Buildables"
+            and candidate:IsDescendantOf(Workspace) and candidate:GetAttribute("Buildable")
+            and collections:HasTag(candidate, "TrainingDummy")
+    end
+    local function dummyList()
+        local now = os.clock()
+        if now >= nextDummyScan then
+            nextDummyScan = now + 0.5
+            cachedDummies = collections:GetTagged("TrainingDummy")
+        end
+        return cachedDummies
+    end
+    local function targetPart(candidate, origin, fov)
+        local dummy = candidate:IsA("Model")
+        local mode = O("AA_Targets") or "Players"
+        local char
+        if dummy then
+            if mode == "Players" or not isDummy(candidate) then return end
+            char = candidate
+        else
+            if mode == "Dummies" or not candidate:IsA("Player") then return end
+            char = candidate.Character
+            if not char or not char.Parent or isExcluded(candidate) or isAimWhitelisted(candidate) then return end
+            if not Config.PassesRoleAimFilter(candidate) or (T("AA_Team") and not isEnemy(candidate)) then return end
+        end
         local health, maxHealth = getHealth(char)
-        if not health or health <= 0 or (T("AA_Team") and not isEnemy(player)) then return end
+        if (not dummy and not health) or (health and health <= 0) then return end
         if T("AA_Forcefield") and char:FindFirstChildOfClass("ForceField") then return end
         local setting = O("AA_Part")
         local names = PART_SETS[setting] or PART_SETS.Head
@@ -47608,9 +47633,9 @@ do
     end
     local function release()
         chosen, lockedPlayer = nil, nil    
-        aimAssist.Target, aimAssist.TargetPart = nil, nil
+        aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = nil, nil, nil, nil
     end
-     
+
     local function step(dt, origin)
         if (aimAssist.IsSpectating and aimAssist.IsSpectating()) or not T("AA_On")
             or (O("AA_Activation") == "Right mouse held" and not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2))
@@ -47631,22 +47656,34 @@ do
             chosen = nil
         end
         if not (part and T("AA_Sticky")) then
-            local bestPlayer, bestPart, bestScore
-            for _, player in ipairs(Players:GetPlayers()) do
-                if player ~= LP and player ~= chosen then
-                    local p, dist, health, maxHealth = targetPart(player, origin, fov)
-                    if p then
-                        local s = scoreOf(p, dist, health, maxHealth, fov, mode, camPos)
-                        if not bestScore or s < bestScore then bestPlayer, bestPart, bestScore = player, p, s end
-                    end
+            local bestCandidate, bestPart, bestScore
+            local function consider(candidate)
+                if candidate == LP or candidate == chosen then return end
+                local p, dist, health, maxHealth = targetPart(candidate, origin, fov)
+                if p then
+                    local score = scoreOf(p, dist, health, maxHealth, fov, mode, camPos)
+                    if not bestScore or score < bestScore then bestCandidate, bestPart, bestScore = candidate, p, score end
                 end
             end
-            if bestPlayer and AimMath.beats(bestScore, currentScore, O("AA_Switch") / 100) then
-                chosen, part = bestPlayer, bestPart
+            if O("AA_Targets") ~= "Dummies" then
+                for _, player in ipairs(Players:GetPlayers()) do consider(player) end
+            end
+            if O("AA_Targets") == "Dummies" or O("AA_Targets") == "Both" then
+                for index, dummy in ipairs(dummyList()) do
+                    if index > 256 then break end
+                    if dummy:IsA("Model") then consider(dummy) end
+                end
+            end
+            if bestCandidate and AimMath.beats(bestScore, currentScore, O("AA_Switch") / 100) then
+                chosen, part = bestCandidate, bestPart
             end
         end
         if chosen ~= lockedPlayer then lockedPlayer, lockStart = chosen, os.clock() end
-        aimAssist.Target, aimAssist.TargetPart = chosen, part
+        if chosen and chosen:IsA("Model") then
+            aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = nil, nil, chosen, part
+        else
+            aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = chosen, part, nil, nil
+        end
         if not part then return false end
         local elapsed = os.clock() - lockStart
         local reaction = O("AA_Reaction") or 0
@@ -47938,12 +47975,15 @@ local function updateTargetLine()
     local player, part = activeAimTarget()
     local silent = SA.Active and SA.Player and SA.Part
     local show = silent and T("SA_Line") or (not silent and (T("AA_Line") or T("SA_Line")))
-    if not (Camera and show and player and part) then hideTargetLine(); return end
+    local dummy = not silent and not player and T("AA_On") and aimAssist.Dummy or nil
+    local dummyPart = dummy and aimAssist.DummyPart or nil
+    if dummy and dummy.Parent and dummyPart and dummyPart.Parent and dummyPart:IsDescendantOf(dummy) then part = dummyPart else dummy = nil end
+    if not (Camera and show and (player or dummy) and part) then hideTargetLine(); return end
     local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
     if not onScreen or screen.Z <= 0 then hideTargetLine(); return end
     local from = AimView.origin(silent and "SA" or "AA")
     local color = (not silent and T("AA_Line")) and O("AA_LineCol") or O("SA_LineCol")
-    AimUI.target(true, from.X, from.Y, screen.X, screen.Y, color, player.DisplayName)
+    AimUI.target(true, from.X, from.Y, screen.X, screen.Y, color, player and player.DisplayName or dummy.Name)
 end
 local function rigRoot(char)
     if not char or not char.Parent then return nil end
