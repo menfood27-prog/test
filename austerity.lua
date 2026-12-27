@@ -20041,6 +20041,12 @@ Crowd spacing (pixels)	Расстояние между подписями (пи�
 Client weapon tuning	Настройка оружия на клиенте
 No spread (client)	Без разброса (клиент)
 No recoil (client)	Без отдачи (клиент)
+Adjust fire rate (client)	Изменить скорострельность (клиент)
+Fire rate multiplier	Множитель скорострельности
+Fast reload (client)	Быстрая перезарядка (клиент)
+Reload speed multiplier	Множитель скорости перезарядки
+Adjust range (client)	Изменить дальность (клиент)
+Range multiplier	Множитель дальности
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -49318,15 +49324,22 @@ end
     local group = Tabs.Extras:AddLeftGroupbox("Client weapon tuning", "crosshair")
     group:AddToggle("WPN_NoSpread", { Text = "No spread (client)", Default = false })
     group:AddToggle("WPN_NoRecoil", { Text = "No recoil (client)", Default = false })
+    group:AddToggle("WPN_FireRate", { Text = "Adjust fire rate (client)", Default = false })
+    group:AddSlider("WPN_FireRateScale", { Text = "Fire rate multiplier", Default = 1.5, Min = 0.5, Max = 4, Rounding = 1 })
+    group:AddToggle("WPN_FastReload", { Text = "Fast reload (client)", Default = false })
+    group:AddSlider("WPN_ReloadScale", { Text = "Reload speed multiplier", Default = 2, Min = 1, Max = 5, Rounding = 1 })
+    group:AddToggle("WPN_Range", { Text = "Adjust range (client)", Default = false })
+    group:AddSlider("WPN_RangeScale", { Text = "Range multiplier", Default = 2, Min = 1, Max = 4, Rounding = 1 })
     group:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
 
     local spread = { fields = { "Spread", "MoveSpread", "AirSpread", "Bloom", "BloomMax" }, records = {} }
     local recoil = { fields = { "Up", "Side", "Shake", "Fov", "Kick", "Rise", "Roll", "Heat" }, records = {} }
+    local rate, reload, range = { records = {} }, { records = {} }, { records = {} }
     local sharedModule, shared, nextProbe = nil, nil, 0
     local function restore(groupState)
         for key, record in pairs(groupState.records) do
             pcall(function()
-                if record.target[key] == 0 then record.target[key] = record.original end
+                if record.target[key] == record.applied then record.target[key] = record.original end
             end)
         end
         table.clear(groupState.records)
@@ -49340,7 +49353,7 @@ end
             if type(value) == "number" and value == value and math.abs(value) < math.huge then
                 local record = groupState.records[key]
                 if not record then
-                    record = { target = target, original = value }
+                    record = { target = target, original = value, applied = 0 }
                     groupState.records[key] = record
                 elseif value ~= 0 then
                     record.original = value
@@ -49348,6 +49361,22 @@ end
                 if value ~= 0 then target[key] = 0 end
             end
         end
+    end
+    local function applyScale(groupState, target, key, scale, minimum, divide)
+        if groupState.target ~= target then restore(groupState); groupState.target = target end
+        if not target then return end
+        local value = target[key]
+        if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then return end
+        local record = groupState.records[key]
+        if not record then
+            record = { target = target, original = value }
+            groupState.records[key] = record
+        elseif record.applied ~= value then
+            record.original = value
+        end
+        local adjusted = divide and (record.original / scale) or (record.original * scale)
+        record.applied = math.max(minimum, adjusted)
+        if value ~= record.applied then target[key] = record.applied end
     end
     local function gunShared()
         local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
@@ -49372,7 +49401,10 @@ end
         elapsed = 0
         local ok, err = pcall(function()
             local useSpread, useRecoil = T("WPN_NoSpread"), T("WPN_NoRecoil")
-            if not (useSpread or useRecoil) then restore(spread); restore(recoil); return end
+            local useRate, useReload, useRange = T("WPN_FireRate"), T("WPN_FastReload"), T("WPN_Range")
+            if not (useSpread or useRecoil or useRate or useReload or useRange) then
+                restore(spread); restore(recoil); restore(rate); restore(reload); restore(range); return
+            end
             local api = gunShared()
             local char = LP.Character
             local tool = char and char:FindFirstChildWhichIsA("Tool")
@@ -49386,6 +49418,14 @@ end
             apply(spread, useSpread and config or nil)
             local recoilConfig = config and type(config.Recoil) == "table" and config.Recoil or nil
             apply(recoil, useRecoil and recoilConfig or nil)
+            local stats
+            if (useRate or useReload) and valid and isGun and type(api.GetStats) == "function" then
+                local got, value = pcall(api.GetStats, tool)
+                if got and type(value) == "table" then stats = value end
+            end
+            applyScale(rate, useRate and stats or nil, "Firerate", O("WPN_FireRateScale") or 1.5, 0.03, true)
+            applyScale(reload, useReload and stats or nil, "ReloadLength", O("WPN_ReloadScale") or 2, 0.1, true)
+            applyScale(range, useRange and config or nil, "Range", O("WPN_RangeScale") or 2, 0, false)
         end)
         if not ok and not failureReported then
             failureReported = true
@@ -49395,7 +49435,7 @@ end
             failureReported = false
         end
     end))
-    table.insert(Cleanup, function() restore(spread); restore(recoil) end)
+    table.insert(Cleanup, function() restore(spread); restore(recoil); restore(rate); restore(reload); restore(range) end)
 end)()
 
 local Ground = { known = {}, items = {}, tracking = false }
