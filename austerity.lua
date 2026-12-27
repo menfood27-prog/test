@@ -20034,6 +20034,10 @@ Apply size to all buttons	Применить размер ко всем кноп
 Arrange visible buttons	Упорядочить видимые кнопки
 Store confirmed pickups	Сохранять подобранные предметы
 Include configured pistols	Подбирать пистолеты из настроек игры
+Player text font	Шрифт текста игроков
+Player text outline	Обводка текста игроков
+Minimum text size	Минимальный размер текста
+Crowd spacing (pixels)	Расстояние между подписями (пиксели)
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -47761,11 +47765,15 @@ espCham:AddLabel("For distant loaded targets, AlwaysOnTop Chams also shows an ap
 espCham:AddSlider("CH_Budget", { Text = "Highlight budget", Default = 255, Min = 4, Max = 255, Rounding = 0 })
 espCham:AddLabel("255 Highlight slots, including disabled game effects. Priority: players, printers, vehicles, ground items. Vehicles use a box when slots run out.", true)
 espStyle:AddSlider("ESP_TextSize", { Text = "Text size", Default = 13, Min = 9, Max = 22, Rounding = 0 })
+espStyle:AddDropdown("ESP_TextFont", { Text = "Player text font", Values = { "Modern", "Classic", "Sans" }, Default = 1 })
+espStyle:AddToggle("ESP_TextOutline", { Text = "Player text outline", Default = true })
 espStyle:AddSlider("ESP_Thick", { Text = "Line thickness", Default = 1, Min = 1, Max = 4, Rounding = 0 })
 espStyle:AddSlider("ESP_FillT", { Text = "Fill opacity", Default = 0.25, Min = 0.05, Max = 1, Rounding = 2 })
 espStyle:AddToggle("ESP_DispName", { Text = "Use display name", Default = true })
 espStyle:AddToggle("ESP_Declutter", { Text = "Smart crowd declutter", Default = true })
+espStyle:AddSlider("ESP_CrowdSpacing", { Text = "Crowd spacing (pixels)", Default = 52, Min = 8, Max = 120, Rounding = 0 })
 espStyle:AddToggle("ESP_AutoScale", { Text = "Auto-scale text by distance", Default = true })
+espStyle:AddSlider("ESP_MinTextSize", { Text = "Minimum text size", Default = 9, Min = 9, Max = 18, Rounding = 0 })
 espStyle:AddToggle("ESP_TightBox", { Text = "Raw limb bounds (loose)", Default = false })
 espStyle:AddDropdown("ESP_TracerFrom", { Text = "Tracer origin", Values = { "Bottom", "Center", "Mouse" }, Default = 1 })
 local espItem = Tabs.Esp:AddRightGroupbox("Held item (in hands)", "package")
@@ -47892,6 +47900,7 @@ local function create_player_drawing(class)
                 elseif key == "Center" then
                     object.AnchorPoint = Vector2.new(value and 0.5 or 0, 0)
                     object.TextXAlignment = value and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left
+                elseif key == "Font" and typeof(value) == "EnumItem" and value.EnumType == Enum.Font then object.Font = value
                 elseif key == "Outline" then object.TextStrokeTransparency = value and 0 or 1
                 elseif key == "Transparency" then object.TextTransparency = 1 - math.clamp(value, 0, 1) end
             else
@@ -48055,12 +48064,49 @@ local function updateCham(o, char, show, override)
     h.Enabled = true
 end
 local kAimTargetGreen = Color3.fromRGB(60, 255, 110)
+local function playerTextSize(base, distance, enabled, minimum)
+    if not enabled then return base end
+    local minSize = math.min(base, minimum or 9)
+    return math.clamp(math.floor(base - math.max(0, distance - 70) / 85), minSize, base)
+end
+local function playerTextFont()
+    local name = O("ESP_TextFont") or "Modern"
+    local gui = name == "Classic" and Enum.Font.Code or (name == "Sans" and Enum.Font.SourceSans or Enum.Font.GothamMedium)
+    local drawing
+    if HAS_DRAWING then
+        local ok, fonts = pcall(function() return Drawing.Fonts end)
+        if ok and type(fonts) == "table" then
+            drawing = fonts[name == "Classic" and "Monospace" or (name == "Sans" and "System" or "UI")]
+            if type(drawing) ~= "number" then drawing = nil end
+        end
+    end
+    return gui, drawing
+end
+local function updatePlayerTextStyle(o)
+    local name, outline = O("ESP_TextFont") or "Modern", T("ESP_TextOutline")
+    if o.textFont == name and o.textOutline == outline then return end
+    local gui, drawing = playerTextFont()
+    local font = player_uses_gui and gui or drawing
+    for _, textObject in ipairs({ o.name, o.role, o.weapon, o.dist, o.hpText }) do
+        if textObject then
+            pcall(function()
+                if font ~= nil then textObject.Font = font end
+                textObject.Outline = outline
+            end)
+        end
+    end
+    o.textFont, o.textOutline = name, outline
+end
 local function showPlayerLabelFallback(plr, o, root, dist)
     local name = T("ESP_Name") and (T("ESP_DispName") and plr.DisplayName or plr.Name) or ""
     local distance = T("ESP_Dist") and (math.floor(dist) .. " st") or ""
     local text = name .. (name ~= "" and distance ~= "" and "\n" or "") .. distance
     local color = T("ESP_Name") and O("ESP_NameCol") or O("ESP_DistCol")
     Visuals.show(o, "playerLabel", root.Position + Vector3.new(0, 3, 0), text, color, O("ESP_TextSize"))
+    if o.playerLabel then
+        o.playerLabel.Font = playerTextFont()
+        o.playerLabel.TextStrokeTransparency = T("ESP_TextOutline") and 0 or 1
+    end
 end
 local function updatePlayer(plr, o, detailBudget, aimed)
     local char = plr.Character
@@ -48093,6 +48139,7 @@ local function updatePlayer(plr, o, detailBudget, aimed)
         showPlayerLabelFallback(plr, o, root, dist)
         return
     end
+    updatePlayerTextStyle(o)
     Visuals.hide(o, "playerLabel")
     local left, topY, w, h = screenBounds(char, root)
     if not left then
@@ -48109,7 +48156,7 @@ local function updatePlayer(plr, o, detailBudget, aimed)
     local pos, size = Vector2.new(left, topY), Vector2.new(w, h)
     local thick = O("ESP_Thick")
     local baseTextSize = O("ESP_TextSize")
-    local tsize = T("ESP_AutoScale") and math.clamp(math.floor(baseTextSize - math.max(0, dist - 70) / 85), 9, baseTextSize) or baseTextSize
+    local tsize = playerTextSize(baseTextSize, dist, T("ESP_AutoScale"), O("ESP_MinTextSize"))
     local crowded = detailBudget and detailBudget.crowded == true
     local allowDetail = (not T("ESP_Declutter")) or aimed or not crowded
     local boxCol = O("ESP_BoxCol")
@@ -48493,7 +48540,7 @@ local function updateESP()
                         if proj then
                             local sp2 = Vector2.new(proj.X, proj.Y)
                             for _, prev in ipairs(placedPts) do
-                                if (sp2 - prev).Magnitude < 52 then isCrowded = true; break end
+                                if (sp2 - prev).Magnitude < (O("ESP_CrowdSpacing") or 52) then isCrowded = true; break end
                             end
                             table.insert(placedPts, sp2)
                         end
