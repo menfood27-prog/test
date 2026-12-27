@@ -51663,7 +51663,7 @@ end)()
     local keepList, keepRows = nil, {}
     local function refreshKeepList() end
 
-    gKeep:AddLabel("Hold a weapon/item in your hands and press Save to keep it protected.", true)
+    gKeep:AddLabel("Keep marks items in this script's local selection. Use Store confirmed pickups to request game storage.", true)
     gKeep:AddButton({ Text = "Save held item (in hands)", Func = function()
         local char = LP.Character
         local held = char and char:FindFirstChildWhichIsA("Tool")
@@ -51671,7 +51671,7 @@ end)()
         keptWeapons[held.Name] = true
         saveKeptToDisk()
         refreshKeepList()
-        notify("Keep Weapons", "Saved: " .. toolLabel(held))
+        notify("Keep Weapons", "Marked locally: " .. toolLabel(held))
     end })
     gKeep:AddButton({ Text = "Remove held item from saved", Func = function()
         local char = LP.Character
@@ -51793,18 +51793,27 @@ end)()
         if not keepList then return end
         local inv = {}
         for k in pairs(keptWeapons) do inv[k] = { display = k } end
-        if not Config.ItemCatalogBuilt then Config.RebuildItemCatalog() end
-        for _, item in pairs(Config.ItemTemplateCache) do
-            if item.Parent and item:IsA("Tool") then
-                inv[item.Name] = { display = toolLabel(item), sample = item }
+        local function considerKeepTool(item)
+            if not (item and item.Parent and item:IsA("Tool")) then return end
+            local previous = inv[item.Name]
+            local hasParts = item:FindFirstChildWhichIsA("BasePart", true) ~= nil
+            if not previous or not previous.sample or (hasParts and not previous.hasParts) then
+                inv[item.Name] = { display = toolLabel(item), sample = item, hasParts = hasParts }
             end
         end
+        if not Config.ItemCatalogBuilt then Config.RebuildItemCatalog() end
+        for _, item in pairs(Config.ItemTemplateCache) do
+            considerKeepTool(item)
+        end
+        ensureGroundTracking()
+        for tool in pairs(Ground.known) do
+            if isGroundTool(tool) then considerKeepTool(tool) end
+        end
         local bp = LP:FindFirstChildOfClass("Backpack")
-        for _, cont in pairs({ bp, LP.Character }) do
+        local stored = LP:FindFirstChild("Stored")
+        for _, cont in pairs({ bp, LP.Character, stored }) do
             if cont then
-                for _, t in ipairs(cont:GetChildren()) do
-                    if t:IsA("Tool") then inv[t.Name] = { display = toolLabel(t), sample = t } end
-                end
+                for _, t in ipairs(cont:GetChildren()) do considerKeepTool(t) end
             end
         end
         local names = {}
