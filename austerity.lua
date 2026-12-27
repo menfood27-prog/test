@@ -54319,6 +54319,14 @@ end)()
     gAura:AddSlider("CFX_AuraRate", { Text = "Aura density", Default = 26, Min = 8, Max = 80, Rounding = 0 })
     gAura:AddToggle("CFX_AuraCustom", { Text = "Override aura color", Default = false })
         :AddColorPicker("CFX_AuraCol", { Default = Color3.fromRGB(214, 31, 44), Title = "Custom aura color" })
+    gAura:AddToggle("CFX_OrbitText", { Text = "Orbiting aura text", Default = false })
+        :AddColorPicker("CFX_OrbitTextCol", { Default = Color3.fromRGB(255, 255, 255), Title = "Aura text color" })
+    gAura:AddInput("CFX_OrbitTextValue", { Text = "Aura text", Default = "Austerity", Placeholder = "Text", Finished = true })
+    gAura:AddSlider("CFX_OrbitTextSize", { Text = "Aura text size", Default = 18, Min = 10, Max = 36, Rounding = 0, Suffix = " px" })
+    gAura:AddSlider("CFX_OrbitSpeed", { Text = "Aura orbit speed", Default = 20, Min = 0, Max = 120, Rounding = 0, Suffix = " rpm" })
+    gAura:AddToggle("CFX_OrbitLight", { Text = "Aura light", Default = false })
+        :AddColorPicker("CFX_OrbitLightCol", { Default = Color3.fromRGB(160, 110, 255), Title = "Aura light color" })
+    gAura:AddLabel("Text and light are local visual effects.", true)
     syncAuraCards()
 
      
@@ -54457,6 +54465,7 @@ end)()
     local trailObj, att0, att1, trailChar = nil, nil, nil, nil
     local hatParts, ringParts = {}, {}
     local auraEmit, auraChar = nil, nil
+    local orbitAnchor, orbitGui, orbitLabel, orbitLight, orbitRoot, orbitPhase = nil, nil, nil, nil, nil, 0
     local savedSelf = {}
 
     local function clearTrail()
@@ -54476,6 +54485,21 @@ end)()
     local function clearAura()
         if auraEmit then pcall(function() auraEmit:Destroy() end); auraEmit = nil end
         auraChar = nil
+    end
+    local function clearOrbit()
+        if orbitAnchor then pcall(function() orbitAnchor:Destroy() end) end
+        orbitAnchor, orbitGui, orbitLabel, orbitLight, orbitRoot = nil, nil, nil, nil, nil
+    end
+    local function auraText(value)
+        if type(value) ~= "string" then return "" end
+        local text = value:gsub("[%c]", " ")
+        local ok, length = pcall(utf8.len, text)
+        if not ok or not length then return "" end
+        if length > 32 then
+            local cut = utf8.offset(text, 33)
+            if cut then text = text:sub(1, cut - 1) end
+        end
+        return text
     end
     local function restoreSelf()
         for part, orig in pairs(savedSelf) do
@@ -54598,6 +54622,32 @@ end)()
             clearAura()
         end
 
+        if root and root:IsA("BasePart") and (T("CFX_OrbitText") or T("CFX_OrbitLight")) then
+            if orbitRoot ~= root or not orbitAnchor or orbitAnchor.Parent ~= root then
+                clearOrbit()
+                orbitAnchor = Instance.new("Attachment")
+                orbitAnchor.Name, orbitAnchor.Parent, orbitRoot = "AusterityAuraOrbit", root, root
+                orbitGui = Instance.new("BillboardGui")
+                orbitGui.Name, orbitGui.Size, orbitGui.AlwaysOnTop, orbitGui.Parent = "AuraText", UDim2.fromOffset(180, 44), false, orbitAnchor
+                orbitLabel = Instance.new("TextLabel")
+                orbitLabel.Name, orbitLabel.BackgroundTransparency, orbitLabel.Size = "Label", 1, UDim2.fromScale(1, 1)
+                orbitLabel.Font, orbitLabel.TextStrokeTransparency, orbitLabel.RichText = Enum.Font.GothamBold, 0.2, false
+                orbitLabel.TextTruncate, orbitLabel.Parent = Enum.TextTruncate.AtEnd, orbitGui
+                orbitLight = Instance.new("PointLight")
+                orbitLight.Name, orbitLight.Range, orbitLight.Brightness, orbitLight.Parent = "AuraLight", 10, 1, orbitAnchor
+            end
+            orbitPhase = (orbitPhase + math.clamp(dt, 0, 0.1) * (O("CFX_OrbitSpeed") or 20) * math.pi * 2 / 60) % (math.pi * 2)
+            orbitAnchor.Position = Vector3.new(math.cos(orbitPhase) * 2.4, 1.1, math.sin(orbitPhase) * 2.4)
+            orbitGui.Enabled = T("CFX_OrbitText")
+            orbitLabel.Text = auraText(O("CFX_OrbitTextValue"))
+            orbitLabel.TextSize = math.clamp(O("CFX_OrbitTextSize") or 18, 10, 36)
+            orbitLabel.TextColor3 = O("CFX_OrbitTextCol") or Color3.new(1, 1, 1)
+            orbitLight.Enabled = T("CFX_OrbitLight")
+            orbitLight.Color = O("CFX_OrbitLightCol") or Color3.fromRGB(160, 110, 255)
+        elseif orbitAnchor then
+            clearOrbit()
+        end
+
         if T("CFX_SelfCham") and char then
             local matName = O("CFX_SelfMat") or "ForceField"
             local mat = Enum.Material[matName] or Enum.Material.ForceField
@@ -54615,7 +54665,7 @@ end)()
     end))
 
     table.insert(Cleanup, function()
-        clearTrail(); clearHat(); clearRing(); clearAura(); restoreSelf()
+        clearTrail(); clearHat(); clearRing(); clearAura(); clearOrbit(); restoreSelf()
     end)
 end)()
 
