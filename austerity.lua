@@ -50750,7 +50750,7 @@ end
 
  
  
-local World = { Update = function() end, Debug = function() end, Destroy = function() end }
+local World = { Update = function() end, Hide = function() end, Debug = function() end, Destroy = function() end }
 ;(function()
     local vGen = Tabs.Esp:AddLeftGroupbox("Vehicle ESP", "car")
     local vTxt = Tabs.Esp:AddLeftGroupbox("Vehicle text", "type", true)
@@ -51176,6 +51176,11 @@ local World = { Update = function() end, Debug = function() end, Destroy = funct
         local okV, errV = pcall(updateVehicles, token)
         if not okP then error("printers: " .. tostring(errP), 0) end
         if not okV then error("vehicles: " .. tostring(errV), 0) end
+    end
+    function World.Hide()
+        for _, models in pairs(store) do
+            for _, object in pairs(models) do pcall(hideEntity, object) end
+        end
     end
     function World.Destroy()
         for kind, models in pairs(store) do
@@ -56283,21 +56288,34 @@ local function safe(name, fn)
     end
 end
 local renderBinding = "AusterityRender_" .. tostring(LP.UserId) .. "_" .. tostring(INIT_GENERATION)
+local cameraMissing = false
 local function renderFrame(dt)
     if Unloaded then return end
     Camera = Workspace.CurrentCamera
     if not Camera then
-        SA.Active, SA.Player, SA.Part = false, nil, nil
-        AimUI.hideAll()
-        hideTargetLine()
-        aimAssist.Hide()
-        for _, obj in pairs(ESPObjects) do hideObj(obj) end
+        if not cameraMissing then
+            cameraMissing = true
+            SA.Active, SA.Player, SA.Dummy, SA.Part = false, nil, nil, nil
+            AimUI.hideAll()
+            hideTargetLine()
+            aimAssist.Hide()
+            for _, obj in pairs(ESPObjects) do pcall(hideObj, obj) end
+            for _, entry in pairs(dummyObjects) do pcall(hideObj, entry.object) end
+            for _, object in pairs(Ground.items) do pcall(hideGround, object) end
+            pcall(World.Hide)
+            for i = 1, #BT.lines do
+                pcall(function() BT.lines[i].Visible = false; BT.dots[i].Visible = false end)
+            end
+            for _, segment in ipairs(BT.segs) do pcall(btRemovePart, segment) end
+            table.clear(BT.segs)
+        end
         return
     end
+    cameraMissing = false
     safe("highlight budget", HLB.reset)
     local okAim, aimErr = pcall(updateAim)
     if not okAim then
-        SA.Active, SA.Player, SA.Part = false, nil, nil
+        SA.Active, SA.Player, SA.Dummy, SA.Part = false, nil, nil, nil
         AimUI.hideAll()
         hideTargetLine()
         if not errored.aim then
