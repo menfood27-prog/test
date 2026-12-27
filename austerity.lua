@@ -44659,7 +44659,7 @@ local GuiService = svc("GuiService")
 local LP = Players.LocalPlayer
 local Mouse = LP:GetMouse()
 local Camera = Workspace.CurrentCamera
-local IS_MOBILE = UIS.TouchEnabled and not UIS.KeyboardEnabled
+local IS_MOBILE = NeverLose.Mobile == true or (UIS.TouchEnabled and not UIS.KeyboardEnabled)
 local Config = {
     IsEnemy = nil,
     GetHealth = nil,
@@ -46899,6 +46899,11 @@ end
 local AimMath = {}
 AimMath.TYPES = { "Auto (like the game)", "Phone (screen centre)", "PC (cursor)" }
 function AimMath.finite(n) return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge end
+function AimMath.withinDistance(enabled, distance, limit)
+    if not AimMath.finite(distance) or distance < 0 then return false end
+    if not enabled then return true end
+    return AimMath.finite(limit) and limit >= 0 and distance <= limit
+end
 function AimMath.clamp(v, lo, hi) return math.max(lo, math.min(hi, v)) end
 function AimMath.kind(label)
     if label == AimMath.TYPES[2] then return "phone" end
@@ -47670,6 +47675,8 @@ do
     settings:AddToggle("AA_CustomLegs", { Text = "Custom: legs", Default = true })
     settings:AddDropdown("AA_Mode", { Text = "Target selection", Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Smart" }, Default = 1 })
     settings:AddSlider("AA_Fov", { Text = "FOV radius", Default = 120, Min = 10, Max = 800, Rounding = 0, Suffix = " px" })
+    settings:AddToggle("AA_DistanceOn", { Text = "Limit target distance", Default = false })
+    settings:AddSlider("AA_Distance", { Text = "Maximum target distance", Default = 500, Min = 10, Max = 3000, Rounding = 0, Suffix = " st" })
     settings:AddToggle("AA_ShowFov", { Text = "Show FOV circle", Default = true })
         :AddColorPicker("AA_FovCol", { Default = Color3.fromRGB(100, 200, 255), Title = "FOV color" })
     settings:AddToggle("AA_Line", { Text = "Aim target line", Default = false })
@@ -47692,7 +47699,7 @@ do
     filters:AddToggle("AA_Team", { Text = "Team check", Default = false })
     filters:AddToggle("AA_Forcefield", { Text = "Ignore forcefields", Default = true })
     filters:AddToggle("AA_Sticky", { Text = "Keep target while valid", Default = false })
-    filters:AddLabel("No script distance limit; normal target and visibility filters apply.")
+    filters:AddLabel("Distance is measured from the camera to the selected body part. Ragebot uses this same limit.", true)
     filters:AddLabel("Player exclusions and the aim whitelist also apply here.")
     filters:AddLabel("Dummies must be loaded, tagged TrainingDummy and inside Buildables. Unknown dummy health is not displayed.", true)
     compatibility:AddToggle("AA_DisableGameAssist", { Text = "Disable game assist while aiming", Default = true })
@@ -47814,7 +47821,8 @@ do
             local part = namedAimPart(char, names[i])
             if part then
                 local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
-                if onScreen and screen.Z > 0 then
+                if onScreen and screen.Z > 0 and AimMath.withinDistance(T("AA_DistanceOn"),
+                    (part.Position - Camera.CFrame.Position).Magnitude, O("AA_Distance")) then
                     local dist = (Vector2.new(screen.X, screen.Y) - origin).Magnitude
                     if dist <= fov and (not wall or visible(part, char)) then
                         if not nearest then return part, dist, health, maxHealth end
