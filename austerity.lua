@@ -49749,6 +49749,9 @@ end
     group:AddToggle("WPN_FastReload", { Text = "Fast reload (client)", Default = false })
     group:AddSlider("WPN_ReloadScale", { Text = "Reload speed multiplier", Default = 2, Min = 1, Max = 5, Rounding = 1 })
     group:AddToggle("WPN_MinReloadDelay", { Text = "Minimum reload time (client: 0.1 s)", Default = false })
+    group:AddToggle("WPN_AutoReload", { Text = "Auto reload below threshold", Default = false })
+    group:AddSlider("WPN_ReloadThreshold", { Text = "Auto reload at ammo percentage", Default = 25, Min = 0, Max = 99, Rounding = 0, Suffix = "%" })
+    group:AddLabel("Uses the game's reload callback when idle; requires upvalue access. The game already reloads an emptied magazine.", true)
     group:AddToggle("WPN_Range", { Text = "Adjust range (client)", Default = false })
     group:AddSlider("WPN_RangeScale", { Text = "Range multiplier", Default = 2, Min = 1, Max = 4, Rounding = 1 })
     group:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
@@ -49885,7 +49888,9 @@ end)()
     track(UIS.WindowFocused:Connect(function() focused = true end))
     track(UIS.WindowFocusReleased:Connect(function() focused = false end))
     track(UIS.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.Touch then focused = true end
+        local kind = input.UserInputType
+        if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1
+            or kind == Enum.UserInputType.Keyboard or kind.Name:sub(1, 7) == "Gamepad" then focused = true end
     end))
     local function gameFocused()
         local check = type(isrbxactive) == "function" and isrbxactive or (type(iswindowactive) == "function" and iswindowactive or nil)
@@ -49909,8 +49914,7 @@ end)()
         local ok, values = pcall(inspect, fn)
         return ok and type(values) == "table" and values or nil
     end
-    local lastTouchWarning = false
-    local function touchShot(tool)
+    local function resolveGunCallbacks(tool)
         local guns = svc("ReplicatedStorage"):FindFirstChild("Guns")
         local client = guns and guns:FindFirstChild("Client")
         local module = client and client:FindFirstChild("HUD")
@@ -49939,6 +49943,11 @@ end)()
                 end
             end
         end
+        return callbacks, state
+    end
+    local lastTouchWarning = false
+    local function touchShot(tool)
+        local callbacks, state = resolveGunCallbacks(tool)
         if not callbacks or not state then
             if not lastTouchWarning then
                 lastTouchWarning = true
@@ -49975,7 +49984,7 @@ end)()
         sharedModule, shared = nil, nil
         return nil
     end
-    local function equippedGun()
+    local function equippedGun(allowEmpty)
         local char = LP.Character
         local human = char and char:FindFirstChildOfClass("Humanoid")
         local tool = char and char:FindFirstChildWhichIsA("Tool")
@@ -49986,7 +49995,8 @@ end)()
         local stats = tool:FindFirstChild("Stats")
         local ammo = stats and stats:FindFirstChild("Ammo")
         local good, amount = pcall(function() return ammo and tonumber(ammo.Value) end)
-        if not good or not amount or amount ~= amount or amount <= 0 then return nil end
+        if not good or not amount or amount ~= amount or amount < 0 or amount == math.huge then return nil end
+        if not allowEmpty and amount == 0 then return nil end
         return tool
     end
     local function allowedPart(part)
@@ -50042,7 +50052,43 @@ end)()
         end
         return nil
     end
-    local held, releaseAt, target, targetSince, nextShot = nil, 0, nil, 0, 0
+    local lastReloadWarning = false
+    local function autoReload(tool)
+        local callbacks, state = resolveGunCallbacks(tool)
+        if not callbacks or not state then
+            if not lastReloadWarning then
+                lastReloadWarning = true
+                notify("Auto reload", "Gun callbacks unavailable; check executor support and game version.")
+            end
+            return false
+        end
+        lastReloadWarning = false
+        local stats, config = state.Stats, state.Config
+        local ammo = state.Ammo
+        local mag = type(stats) == "table" and stats.Mag or nil
+        if type(config) ~= "table" or type(ammo) ~= "number" or ammo ~= ammo or ammo < 0 or ammo == math.huge
+            or type(mag) ~= "number" or mag ~= mag or mag <= 0 or mag > 100000 or ammo >= mag
+            or state.Reloading or state.Trigger or state.Buffered or state.TouchFiring or state.FingerFiring
+            or state.ButtonFiring or state.MobileHeld then return false end
+        local threshold = math.clamp(tonumber(O("WPN_ReloadThreshold")) or 25, 0, 99)
+        if ammo * 100 > mag * threshold then return false end
+        if not config.FreeReload then
+            if type(stats.AmmoType) ~= "string" or stats.AmmoType == "" then return false end
+            local reserves = LP:FindFirstChild("Stats")
+            local reserve = reserves and reserves:FindFirstChild(stats.AmmoType)
+            local ok, amount = pcall(function() return reserve and tonumber(reserve.Value) end)
+            if not ok or not amount or amount ~= amount or amount <= 0 or amount == math.huge then return false end
+        end
+        if tool.Parent ~= LP.Character or not gameFocused() or Library.Toggled or UIS:GetFocusedTextBox() then return false end
+        local ok = pcall(callbacks.Reload)
+        if not ok then
+            if Toggles.WPN_AutoReload then Toggles.WPN_AutoReload:SetValue(false) end
+            notify("Auto reload", "Reload stopped: gun callback failed.")
+            return false
+        end
+        return state.Reloading == true
+    end
+    local held, releaseAt, target, targetSince, nextShot, nextReload = nil, 0, nil, 0, 0, 0
     local function release()
         if held then pcall(function() held:Deactivate() end); held = nil end
     end
@@ -50057,6 +50103,15 @@ end)()
     track(RunService.Heartbeat:Connect(function()
         local now = os.clock()
         if held and (now >= releaseAt or not canRun()) then release() end
+        if T("WPN_AutoReload") and not Unloaded and not held and now >= nextReload
+            and gameFocused() and not Library.Toggled and not UIS:GetFocusedTextBox() then
+            nextReload = now + 0.75
+            local ok, menuOpen = pcall(function() return GuiService.MenuIsOpen end)
+            if ok and not menuOpen and (touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)) then
+                local tool = equippedGun(true)
+                if tool then autoReload(tool) end
+            end
+        end
         if not canRun() then target, targetSince = nil, 0; return end
         local tool = equippedGun()
         if not tool then target, targetSince = nil, 0; return end
@@ -52253,7 +52308,7 @@ end)()
      
     local panicSnapshot = nil
     local PANIC_TOGGLES = {
-        "SA_On", "AA_On", "ESP_On", "VH_On", "PR_On", "GI_On", "BT_On",
+        "SA_On", "AA_On", "TB_On", "WPN_AutoReload", "ESP_On", "VH_On", "PR_On", "GI_On", "BT_On",
         "MV_Fly", "MV_CarFly", "MV_Noclip", "MV_Walk", "MV_Jump", "MV_Wall",
         "FL_Walk", "FL_CharFly", "FL_Vehicle", "EX_Spin", "EX_BHop", "EX_InfJump",
         "EX_AirWalk", "EX_LowGrav", "AF_On", "VC_Xray", "HD_Radar", "HD_Arrows",
