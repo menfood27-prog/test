@@ -47034,7 +47034,7 @@ function AimView.report()
     notify("Aim origin", message)
 end
 local function aimOrigin() return (AimView.origin("SA")) end
-local SA = { Part = nil, Player = nil, Active = false, ProbeOn = false, Counts = {},
+local SA = { Part = nil, Player = nil, Dummy = nil, Active = false, ProbeOn = false, Counts = {},
     Aim = { Point = nil, At = 0, Center = nil } }
 local randomParts = setmetatable({}, { __mode = "k" })
 local aimMain = Tabs.Aim:AddLeftGroupbox("Silent Aim", "crosshair")
@@ -47052,7 +47052,7 @@ aimBullets:AddLabel("Works only inside the gun client code (Guns.Client), and on
 aimMain:AddToggle("SA_On", {
     Text = "Enabled", Default = false,
     Callback = function(v)
-        SA.Active, SA.Player, SA.Part = false, nil, nil
+        SA.Active, SA.Player, SA.Dummy, SA.Part = false, nil, nil, nil
         if v and ensureHooks then ensureHooks() end
     end,
 }):AddKeyPicker("SA_Key", {
@@ -47061,6 +47061,7 @@ aimMain:AddToggle("SA_On", {
 })
 aimMain:AddDropdown("SA_Part", { Text = "Target part", Values = { "Head", "HumanoidRootPart", "Torso", "Random", "Left arm", "Right arm", "Left leg", "Right leg" }, Default = 1 })
 aimMain:AddDropdown("SA_Type", { Text = "Aim type", Values = AimMath.TYPES, Default = 1 })
+aimMain:AddDropdown("SA_Targets", { Text = "Silent aim targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
 aimMain:AddSlider("SA_Chance", { Text = "Hit chance", Default = 100, Min = 1, Max = 100, Rounding = 0, Suffix = "%" })
 aimMain:AddToggle("SA_Pred", { Text = "Prediction", Default = false })
 aimMain:AddSlider("SA_PredAmt", { Text = "Prediction time", Default = 0.12, Min = 0, Max = 0.4, Rounding = 3, Suffix = "s" })
@@ -47070,6 +47071,7 @@ aimTarget:AddLabel("Wallcheck controls target visibility only; it does not chang
 aimTarget:AddToggle("SA_FF", { Text = "Ignore forcefield", Default = true })
 aimTarget:AddToggle("SA_Sticky", { Text = "Sticky target", Default = false })
 aimTarget:AddLabel("No script distance limit; normal target and visibility filters apply.")
+aimTarget:AddLabel("Dummies must be loaded, tagged TrainingDummy and inside Buildables. Specific player selection applies only to players.", true)
 aimTarget:AddDropdown("SA_Mode", {
     Text = "Target selection",
     Values = { "Closest to crosshair", "Closest distance", "Lowest health", "Highest health", "Specific player" }, Default = 1,
@@ -47140,6 +47142,21 @@ function SA.RayPoint(origin, direction)
     if sp.Z <= 0 then return nil end
     return Vector2.new(sp.X, sp.Y)
 end
+local aimCollections = svc("CollectionService")
+local cachedAimDummies, nextAimDummyScan = {}, 0
+function Config.IsTrainingDummy(candidate)
+    return candidate and candidate:IsA("Model") and candidate.Parent and candidate.Parent.Name == "Buildables"
+        and candidate:IsDescendantOf(Workspace) and candidate:GetAttribute("Buildable")
+        and aimCollections:HasTag(candidate, "TrainingDummy")
+end
+function Config.GetTrainingDummies()
+    local now = os.clock()
+    if now >= nextAimDummyScan then
+        nextAimDummyScan = now + 0.5
+        cachedAimDummies = aimCollections:GetTagged("TrainingDummy")
+    end
+    return cachedAimDummies
+end
 local AIM_LIMBS = {
     ["Left arm"] = { "LeftUpperArm", "Left Arm", "LeftArm" }, ["Right arm"] = { "RightUpperArm", "Right Arm", "RightArm" },
     ["Left leg"] = { "LeftUpperLeg", "Left Leg" }, ["Right leg"] = { "RightUpperLeg", "Right Leg" },
@@ -47166,17 +47183,27 @@ local function partFor(char)
     if part and part:IsA("BasePart") then return part end
 end
 local hooksInstalled = false
-local function evaluate(plr, origin, ignoreFov)
-    local char = plr.Character
-    if not char then return nil, "no character" end
+local function evaluate(candidate, origin, ignoreFov)
+    local dummy = candidate:IsA("Model")
+    local targetMode = O("SA_Targets") or "Players"
+    local char
+    if dummy then
+        if targetMode == "Players" or O("SA_Mode") == "Specific player" then return nil, "excluded by target selection" end
+        if not Config.IsTrainingDummy(candidate) then return nil, "invalid training dummy" end
+        char = candidate
+    else
+        if targetMode == "Dummies" or not candidate:IsA("Player") then return nil, "excluded by target selection" end
+        char = candidate.Character
+        if not char or not char.Parent then return nil, "no character" end
+        if isExcluded(candidate) then return nil, "excluded player" end
+        if isAimWhitelisted(candidate) then return nil, "aim whitelist" end
+        if T("SA_TeamCheck") and not isEnemy(candidate) then return nil, "same team" end
+        local roleOk, roleReason = Config.PassesRoleAimFilter(candidate)
+        if not roleOk then return nil, roleReason end
+    end
     local hp = getHealth(char)
-    if not hp then return nil, "no Humanoid/health (custom character? set Config.GetHealth)" end
-    if hp <= 0 then return nil, "dead" end
-    if isExcluded(plr) then return nil, "excluded player" end
-    if isAimWhitelisted(plr) then return nil, "aim whitelist" end
-    if T("SA_TeamCheck") and not isEnemy(plr) then return nil, "same team" end
-    local roleOk, roleReason = Config.PassesRoleAimFilter(plr)
-    if not roleOk then return nil, roleReason end
+    if not dummy and not hp then return nil, "no Humanoid/health (custom character? set Config.GetHealth)" end
+    if hp and hp <= 0 then return nil, "dead" end
     if T("SA_FF") and char:FindFirstChildOfClass("ForceField") then return nil, "forcefield" end
     local part = partFor(char)
     if not part then return nil, "target part '" .. tostring(O("SA_Part")) .. "' not found in character" end
@@ -47200,7 +47227,7 @@ function SA.DebugReport()
             for k, v in pairs(O("SA_Methods") or {}) do if v then table.insert(t, k) end end
             return #t > 0 and table.concat(t, ",") or "NONE SELECTED"
         end)(),
-        "target: " .. (SA.Player and SA.Player.Name or "none"),
+        "target: " .. ((SA.Player or SA.Dummy) and (SA.Player or SA.Dummy).Name or "none"),
         string.format("FOV %s | circle at %.0f,%.0f | aim type %s | game aim point: %s", T("SA_FovOn") and (O("SA_FovSize") .. "px") or "OFF",
             origin.X, origin.Y, tostring(O("SA_Type")) .. (SA.IsCenter() and " -> centre" or " -> cursor"),
             SA.Aim.Point and string.format("%.0f,%.0f (%.0f px from origin)", SA.Aim.Point.X, SA.Aim.Point.Y, (SA.Aim.Point - origin).Magnitude) or "no shot seen yet"),
@@ -47211,42 +47238,67 @@ function SA.DebugReport()
             table.insert(lines, plr.Name .. ": " .. (part and ("OK -> " .. part.Name) or why))
         end
     end
+    if O("SA_Targets") ~= "Players" then
+        for index, dummy in ipairs(Config.GetTrainingDummies()) do
+            if index > 20 then table.insert(lines, "more dummies omitted"); break end
+            if dummy:IsA("Model") then
+                local part, why = evaluate(dummy, origin)
+                table.insert(lines, "dummy " .. dummy.Name .. ": " .. (part and ("OK -> " .. part.Name) or why))
+            end
+        end
+    end
     local msg = table.concat(lines, "\n")
     print("[Austerity aim debug]\n" .. msg)
     notify("Aim debug", msg)
 end
 local function pickTarget()
-    local origin = aimOrigin()
-    if T("SA_Sticky") and O("SA_Mode") ~= "Specific player" and SA.Player and SA.Player.Parent then
-        local p = evaluate(SA.Player, origin)
-        if p then return SA.Player, p, origin end
+    local origin, mode = aimOrigin(), O("SA_Mode")
+    local retained = SA.Player or SA.Dummy
+    if T("SA_Sticky") and mode ~= "Specific player" and retained and retained.Parent then
+        local p = evaluate(retained, origin)
+        if p then return retained, p, origin end
     end
-    local mode = O("SA_Mode")
-    local bestPlr, bestPart, bestScore
+    local bestCandidate, bestPart, bestScore
     local camPos = Camera.CFrame.Position
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LP and (mode ~= "Specific player" or plr.Name == O("SA_TargetPlayer")) then
-            local part, sv = evaluate(plr, origin)
-            if part then
-                local score
-                if mode == "Closest distance" then score = (part.Position - camPos).Magnitude
-                elseif mode == "Lowest health" then score = (getHealth(plr.Character)) or 1e9
-                elseif mode == "Highest health" then score = -((getHealth(plr.Character)) or 0)
-                else score = (sv - origin).Magnitude end
-                if not bestScore or score < bestScore then bestPlr, bestPart, bestScore = plr, part, score end
-            end
+    local function consider(candidate)
+        if candidate == LP then return end
+        if mode == "Specific player" and (not candidate:IsA("Player") or candidate.Name ~= O("SA_TargetPlayer")) then return end
+        local part, sv = evaluate(candidate, origin)
+        if not part then return end
+        local score
+        if mode == "Closest distance" then score = (part.Position - camPos).Magnitude
+        elseif mode == "Lowest health" or mode == "Highest health" then
+            local char = candidate:IsA("Model") and candidate or candidate.Character
+            local health = getHealth(char)
+            score = health and (mode == "Highest health" and -health or health) or math.huge
+        else score = (sv - origin).Magnitude end
+        if not bestScore or score < bestScore then bestCandidate, bestPart, bestScore = candidate, part, score end
+    end
+    if O("SA_Targets") ~= "Dummies" then
+        for _, plr in ipairs(Players:GetPlayers()) do consider(plr) end
+    end
+    if (O("SA_Targets") == "Dummies" or O("SA_Targets") == "Both") and mode ~= "Specific player" then
+        for index, dummy in ipairs(Config.GetTrainingDummies()) do
+            if index > 256 then break end
+            if dummy:IsA("Model") then consider(dummy) end
         end
     end
-    return bestPlr, bestPart, origin
+    return bestCandidate, bestPart, origin
 end
 local function aimPos()
     local p = SA.Part
-    local player = SA.Player
-    local character = player and player.Character
-    if not (p and p.Parent and Camera and player and player.Parent and character and p:IsDescendantOf(character)) then return end
+    local player, dummy = SA.Player, SA.Dummy
+    local character = player and player.Character or dummy
+    if not (p and p.Parent and Camera and character and character.Parent and p:IsDescendantOf(character)) then return end
     local hp = getHealth(character)
-    if not hp or hp <= 0 then return end
-    if isExcluded(player) or isAimWhitelisted(player) or (T("SA_TeamCheck") and not isEnemy(player)) then return end
+    if dummy then
+        if O("SA_Targets") == "Players" or O("SA_Mode") == "Specific player" or not Config.IsTrainingDummy(dummy) or (hp and hp <= 0) then return end
+    else
+        if not player or not player.Parent or not hp or hp <= 0 then return end
+        if O("SA_Targets") == "Dummies" or (O("SA_Mode") == "Specific player" and O("SA_TargetPlayer") ~= player.Name)
+            or isExcluded(player) or isAimWhitelisted(player) or (T("SA_TeamCheck") and not isEnemy(player))
+            or not Config.PassesRoleAimFilter(player) then return end
+    end
     local pos = p.Position
     if T("SA_Pred") then pos = pos + p.AssemblyLinearVelocity * O("SA_PredAmt") end
     return pos
@@ -47426,11 +47478,13 @@ local function updateAim()
     SA.Active = T("SA_On") and keyState and hooksInstalled
     local origin
     if T("SA_On") and keyState then
-        local plr, part, org = pickTarget()
+        local candidate, part, org = pickTarget()
         origin = org
-        SA.Player, SA.Part = plr, part
+        SA.Player = candidate and candidate:IsA("Player") and candidate or nil
+        SA.Dummy = candidate and candidate:IsA("Model") and candidate or nil
+        SA.Part = part
     else
-        SA.Player, SA.Part = nil, nil
+        SA.Player, SA.Dummy, SA.Part = nil, nil, nil
         origin = aimOrigin()
     end
     AimUI.ring("SA", T("SA_On") and T("SA_FovOn") and T("SA_FovVis"), origin.X, origin.Y,
@@ -47577,27 +47631,12 @@ do
         aimAssist.Target, aimAssist.TargetPart, aimAssist.Dummy, aimAssist.DummyPart = nil, nil, nil, nil
     end
 
-    local collections = svc("CollectionService")
-    local cachedDummies, nextDummyScan = {}, 0
-    local function isDummy(candidate)
-        return candidate and candidate:IsA("Model") and candidate.Parent and candidate.Parent.Name == "Buildables"
-            and candidate:IsDescendantOf(Workspace) and candidate:GetAttribute("Buildable")
-            and collections:HasTag(candidate, "TrainingDummy")
-    end
-    local function dummyList()
-        local now = os.clock()
-        if now >= nextDummyScan then
-            nextDummyScan = now + 0.5
-            cachedDummies = collections:GetTagged("TrainingDummy")
-        end
-        return cachedDummies
-    end
     local function targetPart(candidate, origin, fov)
         local dummy = candidate:IsA("Model")
         local mode = O("AA_Targets") or "Players"
         local char
         if dummy then
-            if mode == "Players" or not isDummy(candidate) then return end
+            if mode == "Players" or not Config.IsTrainingDummy(candidate) then return end
             char = candidate
         else
             if mode == "Dummies" or not candidate:IsA("Player") then return end
@@ -47669,7 +47708,7 @@ do
                 for _, player in ipairs(Players:GetPlayers()) do consider(player) end
             end
             if O("AA_Targets") == "Dummies" or O("AA_Targets") == "Both" then
-                for index, dummy in ipairs(dummyList()) do
+                for index, dummy in ipairs(Config.GetTrainingDummies()) do
                     if index > 256 then break end
                     if dummy:IsA("Model") then consider(dummy) end
                 end
@@ -47963,6 +48002,7 @@ end)()
 local function activeAimTarget()
     local player, part
     if SA.Active and SA.Player and SA.Part then player, part = SA.Player, SA.Part
+    elseif SA.Active and SA.Dummy and SA.Part then return nil
     elseif T("AA_On") then player, part = aimAssist.Target, aimAssist.TargetPart end
     local character = player and player.Character
     if not (player and player.Parent and character and part and part.Parent and part:IsDescendantOf(character)) then return nil end
@@ -47973,10 +48013,10 @@ local function hideTargetLine()
 end
 local function updateTargetLine()
     local player, part = activeAimTarget()
-    local silent = SA.Active and SA.Player and SA.Part
+    local silent = SA.Active and SA.Part and (SA.Player or SA.Dummy)
     local show = silent and T("SA_Line") or (not silent and (T("AA_Line") or T("SA_Line")))
-    local dummy = not silent and not player and T("AA_On") and aimAssist.Dummy or nil
-    local dummyPart = dummy and aimAssist.DummyPart or nil
+    local dummy = (silent and SA.Dummy) or (not silent and not player and T("AA_On") and aimAssist.Dummy) or nil
+    local dummyPart = dummy and (silent and SA.Part or aimAssist.DummyPart) or nil
     if dummy and dummy.Parent and dummyPart and dummyPart.Parent and dummyPart:IsDescendantOf(dummy) then part = dummyPart else dummy = nil end
     if not (Camera and show and (player or dummy) and part) then hideTargetLine(); return end
     local screen, onScreen = Camera:WorldToViewportPoint(part.Position)
@@ -54716,8 +54756,10 @@ end)()
         end
 
         local tPlr, tPart = activeAimTarget()
+        local dummy = SA.Active and SA.Dummy or (T("AA_On") and aimAssist.Dummy) or nil
+        local dummyPart = dummy and (SA.Active and SA.Dummy == dummy and SA.Part or aimAssist.DummyPart) or nil
         if T("HD_Target") and tPlr and tPart then
-            th.Visible = true
+            th.Visible, thHpBg.Visible = true, true
             local hp, maxHp = getHealth(tPlr.Character)
             local pct = (hp and maxHp and maxHp > 0) and math.clamp(hp / maxHp, 0, 1) or 1
             local pTeam, pWanted, pBounty = Config.GetPlayerStats(tPlr)
@@ -54731,6 +54773,12 @@ end)()
                 thLastId = tPlr.UserId
                 thImg.Image = ("rbxthumb://type=AvatarHeadShot&id=%d&w=100&h=100"):format(tPlr.UserId)
             end
+        elseif T("HD_Target") and dummy and Config.IsTrainingDummy(dummy) and dummyPart and dummyPart.Parent and dummyPart:IsDescendantOf(dummy) then
+            th.Visible, thHpBg.Visible = true, false
+            thName.Text = dummy.Name
+            local dist = Camera and math.floor((dummyPart.Position - Camera.CFrame.Position).Magnitude) or 0
+            thInfo.Text = string.format("Training dummy | Health unknown | %d st", dist)
+            thImg.Image, thLastId = "", nil
         else
             th.Visible = false
         end
