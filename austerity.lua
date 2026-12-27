@@ -49690,14 +49690,56 @@ end
 track(RunService.Heartbeat:Connect(updateTeleport))
 table.insert(Cleanup, function() stopTeleport() end)
 tpOpts:AddToggle("AR_AutoTP", { Text = "Follow nearest wanted player", Default = false })
-tpOpts:AddLabel("Follows while wanted; arrest must be performed separately.", true)
+tpOpts:AddToggle("AR_AutoArrest", { Text = "Auto use handcuffs (experimental)", Default = false,
+    Callback = function(value) if not value and Config.ReleaseArrestHold then Config.ReleaseArrestHold() end end })
+tpOpts:AddSlider("AR_AttemptRange", { Text = "Maximum attempt distance", Default = 7, Min = 1, Max = 100, Rounding = 0, Suffix = " st" })
+tpOpts:AddLabel("Attempt distance is a client filter, not a change to the game's arrest range. Tool activation is unverified.", true)
 tpOpts:AddButton({ Text = "Stop teleport / follow", Func = function()
     if Toggles.AR_AutoTP then Toggles.AR_AutoTP:SetValue(false) end
+    if Toggles.AR_AutoArrest then Toggles.AR_AutoArrest:SetValue(false) end
     stopTeleport("Stopped")
 end })
 do
 (function()
     local target, nextTick, lastError = nil, 0, nil
+    local heldTool, heldTarget, heldAt, nextAttempt = nil, nil, 0, 0
+    local equippedByUs, previousTool, missingWarned = false, nil, false
+    local focused = false
+    local function releaseHold()
+        local tool = heldTool
+        heldTool, heldTarget, heldAt = nil, nil, 0
+        if tool then pcall(function() tool:Deactivate() end) end
+    end
+    Config.ReleaseArrestHold = releaseHold
+    local function releaseAndRestore()
+        releaseHold()
+        local character = LP.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local backpack = LP:FindFirstChildOfClass("Backpack")
+        local cuffs = character and character:FindFirstChild("Handcuffs")
+        if equippedByUs and humanoid and humanoid.Health > 0 and cuffs and previousTool
+            and previousTool.Parent == backpack then
+            pcall(function() humanoid:EquipTool(previousTool) end)
+        end
+        equippedByUs, previousTool = false, nil
+    end
+    track(UIS.WindowFocused:Connect(function() focused = true end))
+    track(UIS.WindowFocusReleased:Connect(function() focused = false; releaseAndRestore() end))
+    track(UIS.InputBegan:Connect(function(input)
+        local kind = input.UserInputType
+        if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1
+            or kind == Enum.UserInputType.Keyboard or kind.Name:sub(1, 7) == "Gamepad" then focused = true end
+    end))
+    local function canUse()
+        if not T("AR_AutoArrest") or Library.Toggled or UIS:GetFocusedTextBox() then return false end
+        local check = type(isrbxactive) == "function" and isrbxactive or (type(iswindowactive) == "function" and iswindowactive or nil)
+        if check then
+            local ok, value = pcall(check)
+            if not ok or value ~= true then return false end
+        elseif not focused then return false end
+        local ok, open = pcall(function() return GuiService.MenuIsOpen end)
+        return not ok or not open
+    end
     local function activeRoot(player)
         if not player or player == LP or player.Parent ~= Players then return nil end
         local stats = player:FindFirstChild("Stats")
@@ -49715,14 +49757,15 @@ do
         return root
     end
     local function updateWantedFollow()
-        if Unloaded or not T("AR_AutoTP") then target = nil; return end
-        if teleport.mode or (Config.IsStepTPActive and Config.IsStepTPActive()) then return end
+        if Unloaded or not (T("AR_AutoTP") or T("AR_AutoArrest")) then target = nil; releaseAndRestore(); return end
+        if teleport.mode or (Config.IsStepTPActive and Config.IsStepTPActive()) then releaseAndRestore(); return end
         local myCharacter = LP.Character
         local myHumanoid = myCharacter and myCharacter:FindFirstChildOfClass("Humanoid")
         local myRoot = rigRoot(myCharacter)
-        if not (myCharacter and myCharacter:IsDescendantOf(Workspace) and myHumanoid and myHumanoid.Health > 0 and myRoot) then return end
+        if not (myCharacter and myCharacter:IsDescendantOf(Workspace) and myHumanoid and myHumanoid.Health > 0 and myRoot) then releaseAndRestore(); return end
         local targetRoot = activeRoot(target)
         if not targetRoot then
+            releaseAndRestore()
             target = nil
             local best = math.huge
             for _, player in ipairs(Players:GetPlayers()) do
@@ -49734,21 +49777,63 @@ do
                     end
                 end
             end
-            if target then notify("Wanted follow", "Following @" .. target.Name .. "; arrest separately") end
+            if target then notify("Wanted target", "Selected @" .. target.Name) end
         end
-        if target and targetRoot and activeRoot(target) == targetRoot then teleportStep(target) end
+        if not (target and targetRoot and activeRoot(target) == targetRoot) then releaseAndRestore(); return end
+        if T("AR_AutoTP") then teleportStep(target) end
+        if not canUse() then releaseAndRestore(); return end
+        myRoot = rigRoot(LP.Character)
+        targetRoot = activeRoot(target)
+        if not (myRoot and targetRoot) then releaseAndRestore(); return end
+        local distance = (targetRoot.Position - myRoot.Position).Magnitude
+        local maxDistance = math.clamp(tonumber(O("AR_AttemptRange")) or 7, 1, 100)
+        if distance ~= distance or distance > maxDistance then releaseAndRestore(); return end
+        local cuffs = myCharacter:FindFirstChild("Handcuffs")
+        if not (cuffs and cuffs:IsA("Tool")) then
+            releaseHold()
+            local backpack = LP:FindFirstChildOfClass("Backpack")
+            cuffs = backpack and backpack:FindFirstChild("Handcuffs")
+            if not (cuffs and cuffs:IsA("Tool")) then
+                if not missingWarned then notify("Auto arrest", "Handcuffs not found in character or backpack"); missingWarned = true end
+                return
+            end
+            missingWarned = false
+            if os.clock() < nextAttempt then return end
+            if not equippedByUs then previousTool = myCharacter:FindFirstChildWhichIsA("Tool") end
+            local ok = pcall(function() myHumanoid:EquipTool(cuffs) end)
+            equippedByUs = ok
+            nextAttempt = os.clock() + 0.5
+            return
+        end
+        missingWarned = false
+        if heldTool and (heldTool ~= cuffs or heldTarget ~= target or os.clock() - heldAt >= 8) then
+            releaseHold()
+            nextAttempt = os.clock() + 0.5
+        end
+        if not heldTool and os.clock() >= nextAttempt and activeRoot(target) == targetRoot and canUse() then
+            local ok = pcall(function() cuffs:Activate() end)
+            if ok then heldTool, heldTarget, heldAt = cuffs, target, os.clock()
+            else pcall(function() cuffs:Deactivate() end); nextAttempt = os.clock() + 2; warn("[Austerity] Handcuffs activation failed") end
+        end
     end
     track(RunService.Heartbeat:Connect(function()
         if os.clock() < nextTick then return end
         nextTick = os.clock() + 0.25
         local ok, err = pcall(updateWantedFollow)
         if not ok and tostring(err) ~= lastError then
+            pcall(releaseAndRestore)
             lastError = tostring(err)
             warn("[Austerity] Wanted follow: " .. lastError)
+        elseif not ok then
+            pcall(releaseAndRestore)
         elseif ok then
             lastError = nil
         end
     end))
+    table.insert(Cleanup, function()
+        releaseAndRestore()
+        if Config.ReleaseArrestHold == releaseHold then Config.ReleaseArrestHold = nil end
+    end)
 end)()
 end
  
