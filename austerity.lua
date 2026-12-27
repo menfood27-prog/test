@@ -46491,6 +46491,7 @@ do
         { id = "AimHold", label = "Hold aim", title = "Aim / trigger hold", category = "aim", hold = true },
         { id = "Rage", label = "Auto combat", title = "Ragebot (camera + trigger)", category = "aim", toggle = "RB_On" },
         { id = "Trigger", label = "Trigger", title = "Triggerbot", category = "aim", toggle = "TB_On" },
+        { id = "AutoReload", label = "Reload", title = "Auto reload below threshold", category = "aim", toggle = "WPN_AutoReload" },
         { id = "Assist", label = "Aim assist", title = "Aim assist", category = "aim", toggle = "AA_On" },
         { id = "Aim", label = "Silent", title = "Silent aim", category = "aim", toggle = "SA_On" },
         { id = "ESP", label = "Player ESP", title = "Player ESP", category = "visual", toggle = "ESP_On" },
@@ -52949,6 +52950,9 @@ end)()
     local quickMap = {
         { id = "SA_On", label = "Silent Aim" },
         { id = "AA_On", label = "Aim Assist" },
+        { id = "RB_On", label = "Auto Combat" },
+        { id = "TB_On", label = "Triggerbot" },
+        { id = "WPN_AutoReload", label = "Auto Reload" },
         { id = "ESP_On", label = "Player ESP" },
         { id = "VH_On", label = "Vehicle ESP" },
         { id = "PR_On", label = "Printer ESP" },
@@ -53025,6 +53029,9 @@ end)()
     local searchCatalog = {
         { id = "SA_On", name = "Silent Aim", tag = "Aim" },
         { id = "AA_On", name = "Aim Assist", tag = "Aim" },
+        { id = "RB_On", name = "Ragebot Auto Combat", tag = "Aim" },
+        { id = "TB_On", name = "Triggerbot", tag = "Aim" },
+        { id = "WPN_AutoReload", name = "Auto Reload", tag = "Aim" },
         { id = "GB_Vehicle", name = "Hit Targets in Vehicles", tag = "Aim" },
         { id = "ESP_On", name = "Player ESP", tag = "ESP" },
         { id = "ESP_Cham", name = "Player Chams", tag = "ESP" },
