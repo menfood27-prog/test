@@ -12484,10 +12484,11 @@ function visualsui:window(cfg)
 
 				anim(ring, soft, { Transparency = 0.4 })
 
-				local last = uis:GetMouseLocation()
+				local last = pointer(i)
 
-				while held and (uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) or i.UserInputState ~= Enum.UserInputState.End) do
-					local now = uis:GetMouseLocation()
+				while held and ((i.UserInputType == Enum.UserInputType.Touch and i.UserInputState ~= Enum.UserInputState.End and i.UserInputState ~= Enum.UserInputState.Cancel)
+					or (i.UserInputType == Enum.UserInputType.MouseButton1 and uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton1))) do
+					local now = pointer(i)
 					local d = now - last
 
 					last = now
@@ -35324,14 +35325,28 @@ guard("crosshair", function()
 	local containerConnections = {};
 	local crosshair_angles = { 0, 0, 0, 0 };
 
+	local gunSharedModule, gunShared, gunProbeAt = nil, nil, 0;
 	local function has_gun_equipped()
 		local char = LP.Character;
-
-		if char and char:FindFirstChild("Gun") then
-			return true;
+		if not char then return false end;
+		if char:FindFirstChild("Gun") then return true end;
+		local tool = char:FindFirstChildWhichIsA("Tool");
+		if not tool then return false end;
+		local guns = game:GetService("ReplicatedStorage"):FindFirstChild("Guns");
+		local module = guns and guns:FindFirstChild("Shared");
+		if not (module and module:IsA("ModuleScript")) then gunSharedModule, gunShared = nil, nil; return false end;
+		if module ~= gunSharedModule or not gunShared then
+			if os.clock() < gunProbeAt then return false end;
+			gunProbeAt = os.clock() + 5;
+			local ok, shared = pcall(require, module);
+			if not (ok and type(shared) == "table" and type(shared.IsGun) == "function") then
+				gunSharedModule, gunShared = nil, nil;
+				return false;
+			end;
+			gunSharedModule, gunShared = module, shared;
 		end;
-
-		return false;
+		local ok, result = pcall(gunShared.IsGun, tool);
+		return ok and result == true;
 	end;
 
 	local function create_crosshair_lines()
@@ -35438,8 +35453,16 @@ guard("crosshair", function()
 		end;
 
 		local mouse_pos = UserInputService:GetMouseLocation();
-		local center_x = mouse_pos.X;
-		local center_y = mouse_pos.Y;
+		local center_x, center_y = mouse_pos.X, mouse_pos.Y;
+		local mode = LP:GetAttribute("ForceInputMode");
+		local last = UserInputService:GetLastInputType();
+		local useCenter = mode == "Touch" or mode == "Gamepad"
+			or (mode ~= "Keys" and (last == Enum.UserInputType.Touch or last.Name:sub(1, 7) == "Gamepad"))
+			or UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter;
+		local camera = workspace.CurrentCamera;
+		if useCenter and camera then
+			center_x, center_y = camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5;
+		end;
 
 		if rotation_speed > 0 then
 			current_rotation = (current_rotation + dt * rotation_speed * 100) % 360;
@@ -35503,7 +35526,7 @@ guard("crosshair", function()
 			if old and old.container == container then return end;
 			if old then old.add:Disconnect(); old.remove:Disconnect() end;
 			local function changed(child)
-				if child.Name ~= "Gun" or not ALIVE or generation ~= watchGeneration then return end;
+				if (child.Name ~= "Gun" and not child:IsA("Tool")) or not ALIVE or generation ~= watchGeneration then return end;
 				local equipped = has_gun_equipped();
 				update_crosshair_visibility(true, equipped);
 				hide_game_cursor(equipped);
