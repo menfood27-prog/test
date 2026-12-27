@@ -46913,7 +46913,7 @@ aimMain:AddSlider("SA_Chance", { Text = "Hit chance", Default = 100, Min = 1, Ma
 aimMain:AddToggle("SA_Pred", { Text = "Prediction", Default = false })
 aimMain:AddSlider("SA_PredAmt", { Text = "Prediction time", Default = 0.12, Min = 0, Max = 0.4, Rounding = 3, Suffix = "s" })
 aimTarget:AddToggle("SA_Wall", { Text = "Wallcheck", Default = true })
-aimTarget:AddToggle("SA_Team", { Text = "Team check", Default = false })
+aimTarget:AddToggle("SA_TeamCheck", { Text = "Team check", Default = false })
 aimTarget:AddLabel("Wallcheck controls target visibility only; it does not change weapon or server collision.")
 aimTarget:AddToggle("SA_FF", { Text = "Ignore forcefield", Default = true })
 aimTarget:AddToggle("SA_Sticky", { Text = "Sticky target", Default = false })
@@ -47022,7 +47022,7 @@ local function evaluate(plr, origin, ignoreFov)
     if hp <= 0 then return nil, "dead" end
     if isExcluded(plr) then return nil, "excluded player" end
     if isAimWhitelisted(plr) then return nil, "aim whitelist" end
-    if T("SA_Team") and not isEnemy(plr) then return nil, "same team" end
+    if T("SA_TeamCheck") and not isEnemy(plr) then return nil, "same team" end
     local roleOk, roleReason = Config.PassesRoleAimFilter(plr)
     if not roleOk then return nil, roleReason end
     if T("SA_FF") and char:FindFirstChildOfClass("ForceField") then return nil, "forcefield" end
@@ -47094,7 +47094,7 @@ local function aimPos()
     if not (p and p.Parent and Camera and player and player.Parent and character and p:IsDescendantOf(character)) then return end
     local hp = getHealth(character)
     if not hp or hp <= 0 then return end
-    if isExcluded(player) or isAimWhitelisted(player) or (T("SA_Team") and not isEnemy(player)) then return end
+    if isExcluded(player) or isAimWhitelisted(player) or (T("SA_TeamCheck") and not isEnemy(player)) then return end
     local pos = p.Position
     if T("SA_Pred") then pos = pos + p.AssemblyLinearVelocity * O("SA_PredAmt") end
     return pos
