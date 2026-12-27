@@ -46517,6 +46517,7 @@ do
         { id = "SpecNear", label = "SpecNear", title = "Spectate Nearest Player", category = "utility", action = "SpecNear" },
         { id = "AntiRag", label = "NoRag", title = "Anti-Ragdoll / Anti-Stun", category = "utility", toggle = "EX_AntiRag" },
         { id = "CarBoost", label = "CarSpd", title = "Vehicle Speed Boost", category = "movement", toggle = "EX_CarBoost" },
+        { id = "CarBrake", label = "Brake", title = "Vehicle Quick Brake", category = "movement", toggle = "EX_CarBrake" },
         { id = "ArrayList", label = "Modules", title = "Active Modules HUD", category = "visual", toggle = "HM_ArrayList" },
     }
     local names, byTitle = {}, {}
@@ -46670,7 +46671,7 @@ do
         for _, spec in ipairs(actions) do mobileSizes[spec.id] = size end
         notify("Mobile buttons", "Size applied to all buttons")
     end })
-    touchGroup:AddToggle("MB_Show", { Text = "Show touch buttons", Default = IS_MOBILE })
+    touchGroup:AddToggle("MB_Show", { Text = "Show touch buttons", Default = UIS.TouchEnabled })
     touchGroup:AddToggle("MB_Edit", { Text = "Move buttons", Default = false })
     touchGroup:AddSlider("MB_Transparency", { Text = "Button transparency", Default = 0.15, Min = 0, Max = 1, Rounding = 2 })
     touchGroup:AddLabel("Drag in Move mode; save positions with the shared config.", true)
@@ -52666,7 +52667,7 @@ end)()
         "SA_On", "AA_On", "RB_On", "TB_On", "WPN_AutoReload", "ESP_On", "VH_On", "PR_On", "GI_On", "BT_On",
         "MV_Fly", "MV_CarFly", "MV_Noclip", "MV_Walk", "MV_Jump", "MV_Wall",
         "FL_Walk", "FL_CharFly", "FL_Vehicle", "EX_Spin", "EX_BHop", "EX_InfJump",
-        "EX_AirWalk", "EX_LowGrav", "AF_On", "VC_Xray", "HD_Radar", "HD_Arrows",
+        "EX_AirWalk", "EX_LowGrav", "EX_CarBoost", "EX_CarBrake", "AF_On", "VC_Xray", "HD_Radar", "HD_Arrows",
     }
     local function doPanic()
         if not panicSnapshot then
@@ -53024,6 +53025,7 @@ end)()
         { id = "EX_AntiRag", name = "Anti-Ragdoll / Anti-Stun", tag = "Extras" },
         { id = "EX_NoFall", name = "No-Fall / Soft Landing", tag = "Extras" },
         { id = "EX_CarBoost", name = "Vehicle Speed Multiplier", tag = "Extras" },
+        { id = "EX_CarBrake", name = "Vehicle Quick Brake", tag = "Extras" },
         { id = "EX_KillFeed", name = "Nearby Kill / Death Feed", tag = "Extras" },
     }
     local searchRows = {}
@@ -53177,7 +53179,7 @@ end)()
         { id = "EX_Spin", text = "Spinbot" }, { id = "EX_AirWalk", text = "AirWalk" },
         { id = "EX_LowGrav", text = "Low Gravity" }, { id = "EX_InstPrompt", text = "FastUse" },
         { id = "EX_AutoHeal", text = "Auto-Heal" }, { id = "EX_AntiRag", text = "Anti-Ragdoll" },
-        { id = "EX_CarBoost", text = "Car Speed" }, { id = "VC_Xray", text = "X-Ray" },
+        { id = "EX_CarBoost", text = "Car Speed" }, { id = "EX_CarBrake", text = "Quick Brake" }, { id = "VC_Xray", text = "X-Ray" },
     }
     local arrPills = {}
     for i, sp in ipairs(ARRAY_ITEMS) do
@@ -53208,6 +53210,9 @@ end)()
     gV35:AddToggle("EX_NoFall", { Text = "No-Fall / Soft Landing", Default = false })
     gV35:AddToggle("EX_CarBoost", { Text = "Vehicle Speed Multiplier", Default = false })
     gV35:AddSlider("EX_CarMult", { Text = "Car speed boost", Default = 1.4, Min = 1.1, Max = 3.0, Rounding = 1, Suffix = "x" })
+    gV35:AddToggle("EX_CarBrake", { Text = "Quick brake on reverse input", Default = false })
+    gV35:AddSlider("EX_CarBrakeForce", { Text = "Quick brake deceleration", Default = 100, Min = 10, Max = 300, Rounding = 0, Suffix = " st/s²" })
+    gV35:AddLabel("Uses the driver's vehicle throttle; stops reducing speed once forward motion ends. Server ownership may affect the result.", true)
     gV35:AddToggle("EX_KillFeed", { Text = "Nearby Kill / Death Feed alerts", Default = false })
 
     local function doEquipBestWeapon()
@@ -53301,6 +53306,12 @@ end)()
     track(Players.PlayerAdded:Connect(watchPlrDeath))
 
      
+    local function brakingDelta(forwardSpeed, force, dt)
+        if type(forwardSpeed) ~= "number" or forwardSpeed ~= forwardSpeed or forwardSpeed <= 0 or forwardSpeed == math.huge then return 0 end
+        if type(force) ~= "number" or force ~= force or force <= 0 or force == math.huge then return 0 end
+        if type(dt) ~= "number" or dt ~= dt or dt <= 0 then return 0 end
+        return math.min(forwardSpeed, force * math.min(dt, 0.1))
+    end
     local uiAcc, lastHealAt = 0, 0
     track(RunService.Heartbeat:Connect(function(dt)
         if Unloaded then return end
@@ -53328,10 +53339,24 @@ end)()
         end
 
          
-        if T("EX_CarBoost") and hum and hum.SeatPart and hum.SeatPart:IsA("VehicleSeat") then
+        if (T("EX_CarBoost") or T("EX_CarBrake")) and hum and hum.SeatPart and hum.SeatPart:IsA("VehicleSeat") then
             local seat = hum.SeatPart
-            if seat.ThrottleFloat ~= 0 then
-                local rp = seat.AssemblyRootPart or seat
+            local rp = seat.AssemblyRootPart or seat
+            local braking = false
+            if seat.Occupant == hum and not rp.Anchored and T("EX_CarBrake") and seat.ThrottleFloat < 0 then
+                local look = seat.CFrame.LookVector
+                local flat = Vector3.new(look.X, 0, look.Z)
+                if flat.Magnitude > 0.001 then
+                    local direction = flat.Unit
+                    local velocity = rp.AssemblyLinearVelocity
+                    local delta = brakingDelta(velocity:Dot(direction), O("EX_CarBrakeForce") or 100, dt)
+                    if delta > 0 then
+                        rp.AssemblyLinearVelocity = velocity - direction * delta
+                        braking = true
+                    end
+                end
+            end
+            if seat.Occupant == hum and not rp.Anchored and T("EX_CarBoost") and seat.ThrottleFloat ~= 0 and not braking then
                 local mult = O("EX_CarMult") or 1.4
                 local fwd = seat.CFrame.LookVector * seat.ThrottleFloat
                 rp.AssemblyLinearVelocity = rp.AssemblyLinearVelocity + fwd * (mult * 1.65)
