@@ -51850,6 +51850,22 @@ end)()
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
     gFarm:AddToggle("AF_Return", { Text = "Return to Safe Spot after grab", Default = false })
     gFarm:AddLabel("The list shows loaded templates and observed tools. Older saved names remain selectable.", true)
+    local refreshingItems = false
+    gFarm:AddButton({ Text = "Refresh loaded item templates", Func = function()
+        if refreshingItems then notify("Items", "A refresh is already running"); return end
+        refreshingItems = true
+        task.spawn(function()
+            local ok, err = pcall(Config.RebuildItemCatalog)
+            refreshingItems = false
+            if Unloaded then return end
+            if not ok then
+                warn("[Austerity] Item refresh: " .. tostring(err))
+                notify("Items", "Refresh failed; check console")
+            else
+                notify("Items", "Refresh finished; unavailable sources may be missing")
+            end
+        end)
+    end })
 
     local selectedFarm = {}
     local keptWeapons = {}
