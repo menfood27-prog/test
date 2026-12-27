@@ -20057,6 +20057,9 @@ Maximum trigger distance	Максимальная дистанция тригг�
 Trigger team check	Проверять команду триггербота
 Selected player only	Только выбранный игрок
 Trigger activation	Активация триггербота
+Show training dummies	Показывать тренировочные манекены
+Game sprint	Игровой спринт
+Game crouch	Игровое приседание
 Speed Graph	График скорости
 Text size	Размер текста
 Text	Текст
@@ -46050,7 +46053,89 @@ do
         deactivate()
     end)
 end
- 
+
+do
+    local gameMovement = Tabs.Settings:AddRightGroupbox("Game movement", "navigation")
+    local sprintOwned, crouchOwned = false, false
+    local function sprintEvent()
+        local events = svc("ReplicatedStorage"):FindFirstChild("Events")
+        local remote = events and events:FindFirstChild("Sprint")
+        return remote and remote:IsA("RemoteEvent") and remote or nil
+    end
+    local function crouchAPI()
+        local folder = svc("ReplicatedStorage"):FindFirstChild("Crouch")
+        local module = folder and folder:FindFirstChild("Client")
+        if not (module and module:IsA("ModuleScript")) then return nil end
+        local ok, api = pcall(require, module)
+        if ok and type(api) == "table" and type(api.Set) == "function" and type(api.IsCrouching) == "function" then return api end
+        return nil
+    end
+    local function setSprint(on)
+        local remote = sprintEvent()
+        if not remote then return false end
+        local ok = pcall(function() remote:FireServer(on) end)
+        if ok then sprintOwned = on end
+        return ok
+    end
+    local function setCrouch(on)
+        local api = crouchAPI()
+        if not api then return false end
+        local ok, was = pcall(api.IsCrouching)
+        if not ok or type(was) ~= "boolean" then return false end
+        if on and not was then
+            local set = pcall(api.Set, true)
+            local read, state = pcall(api.IsCrouching)
+            crouchOwned = set and read and state == true
+            return crouchOwned
+        elseif not on and crouchOwned then
+            if was then
+                local set = pcall(api.Set, false)
+                local read, state = pcall(api.IsCrouching)
+                if not set or not read or state ~= false then return false end
+            end
+            crouchOwned = false
+        end
+        return true
+    end
+    gameMovement:AddToggle("MV_GameSprint", { Text = "Game sprint", Default = false, Callback = function(v)
+        local actual = toggleValue("MV_GameSprint", v == true)
+        if actual ~= (v == true) then Toggles.MV_GameSprint.Value = actual; return end
+        if v or sprintOwned then
+            if not setSprint(v) then
+                notify("Game sprint", "Sprint control unavailable")
+                if v then Toggles.MV_GameSprint:SetValue(false) end
+            end
+        end
+    end })
+    gameMovement:AddToggle("MV_GameCrouch", { Text = "Game crouch", Default = false, Callback = function(v)
+        local actual = toggleValue("MV_GameCrouch", v == true)
+        if actual ~= (v == true) then Toggles.MV_GameCrouch.Value = actual; return end
+        if not setCrouch(v) then
+            notify("Game crouch", "Crouch control unavailable or rejected")
+            if v then Toggles.MV_GameCrouch:SetValue(false) end
+        end
+    end })
+    track(LP.CharacterAdded:Connect(function(character)
+        sprintOwned, crouchOwned = false, false
+        task.spawn(function()
+            local deadline = os.clock() + 5
+            while not Unloaded and LP.Character == character and os.clock() < deadline do
+                local human = character:FindFirstChildOfClass("Humanoid")
+                if human and human.Health > 0 then
+                    if T("MV_GameSprint") then setSprint(true) end
+                    if T("MV_GameCrouch") then setCrouch(true) end
+                    return
+                end
+                task.wait(0.1)
+            end
+        end)
+    end))
+    table.insert(Cleanup, function()
+        if sprintOwned then pcall(setSprint, false) end
+        if crouchOwned then pcall(setCrouch, false) end
+    end)
+end
+
 do
     local actions = {
         { id = "Fly", label = "Fly", title = "Fly", category = "movement", toggle = "MV_Fly", default = true },
@@ -46059,6 +46144,8 @@ do
         { id = "Climb", label = "Climb", title = "Wall climbing", category = "movement", toggle = "MV_Climb" },
         { id = "Noclip", label = "Noclip", title = "Noclip", category = "movement", toggle = "MV_Noclip" },
         { id = "Speed", label = "Speed", title = "WalkSpeed", category = "movement", toggle = "MV_Walk" },
+        { id = "GameSprint", label = "Sprint", title = "Game sprint", category = "movement", toggle = "MV_GameSprint" },
+        { id = "GameCrouch", label = "Crouch", title = "Game crouch", category = "movement", toggle = "MV_GameCrouch" },
         { id = "TP", label = "TP Tool", title = "Instant TP Tool", category = "movement", toggle = "MV_TP" },
         { id = "StepTP", label = "Step TP", title = "Step TP Tool", category = "movement", toggle = "MV_StepTP" },
         { id = "AutoFarm", label = "Farm", title = "Auto Farm Items", category = "movement", toggle = "AF_On" },
@@ -47623,7 +47710,27 @@ local function rigRoot(char)
         if part:IsA("BasePart") then return part end
     end
 end
-local function screenBounds(char, root)
+local function screenBounds(char, root, useModelBounds)
+    if useModelBounds then
+        local ok, frame, size = pcall(function() return char:GetBoundingBox() end)
+        if not ok then return nil end
+        local half = size * 0.5
+        local x1, y1, x2, y2, count = math.huge, math.huge, -math.huge, -math.huge, 0
+        for _, x in ipairs({ -1, 1 }) do
+            for _, y in ipairs({ -1, 1 }) do
+                for _, z in ipairs({ -1, 1 }) do
+                    local point = Visuals.project(frame:PointToWorldSpace(Vector3.new(half.X * x, half.Y * y, half.Z * z)))
+                    if point then
+                        x1, y1 = math.min(x1, point.X), math.min(y1, point.Y)
+                        x2, y2 = math.max(x2, point.X), math.max(y2, point.Y)
+                        count = count + 1
+                    end
+                end
+            end
+        end
+        if count == 8 and x2 > x1 and y2 > y1 then return x1, y1, x2 - x1, y2 - y1 end
+        return nil
+    end
     if T("ESP_TightBox") then
         local x1, y1, x2, y2, count = math.huge, math.huge, -math.huge, -math.huge, 0
         for _, part in ipairs(char:GetChildren()) do
@@ -47737,6 +47844,7 @@ espMain:AddButton({ Text = "Disable both ESP renderers", Func = function()
     Toggles.ESP_On:SetValue(false)
 end })
 espMain:AddToggle("ESP_Preview", { Text = "Live ESP Preview panel", Default = false })
+espMain:AddToggle("ESP_Dummies", { Text = "Show training dummies", Default = false })
 espMain:AddToggle("ESP_Team", { Text = "Hide same-team players", Default = false })
 espMain:AddDropdown("ESP_Mode", {
     Text = "Player filter",
@@ -48127,18 +48235,19 @@ local function showPlayerLabelFallback(plr, o, root, dist)
         o.playerLabel.TextStrokeTransparency = T("ESP_TextOutline") and 0 or 1
     end
 end
-local function updatePlayer(plr, o, detailBudget, aimed)
+local function updatePlayer(plr, o, detailBudget, aimed, isDummy)
     local char = plr.Character
     if o.character ~= char then o.character, o.lastVis, o.vis = char, 0, false end
     local root = rigRoot(char)
     local hp, maxHp = nil, nil
     if char then hp, maxHp = getHealth(char) end
-    if not root or (hp ~= nil and hp <= 0) or not T("ESP_On") or isExcluded(plr) or (T("ESP_Team") and not isEnemy(plr)) then
+    if not root or (hp ~= nil and hp <= 0) or not T("ESP_On")
+        or (not isDummy and (isExcluded(plr) or (T("ESP_Team") and not isEnemy(plr)))) then
         hideObj(o); return
     end
     local camPos = Camera.CFrame.Position
     local dist = (root.Position - camPos).Magnitude
-    local mode = O("ESP_Mode")
+    local mode = isDummy and "All players" or O("ESP_Mode")
     local selectedPlayers = O("ESP_TargetPlayer") or {}
     local isSel = selectedPlayers[plr.Name] == true
     if mode == "Only selected" and not isSel then hideObj(o); return end
@@ -48160,7 +48269,7 @@ local function updatePlayer(plr, o, detailBudget, aimed)
     end
     updatePlayerTextStyle(o)
     Visuals.hide(o, "playerLabel")
-    local left, topY, w, h = screenBounds(char, root)
+    local left, topY, w, h = screenBounds(char, root, isDummy)
     if not left then
         hideDrawings(o)
         if o.itemView then o.itemView.Visible = false end
@@ -48179,7 +48288,8 @@ local function updatePlayer(plr, o, detailBudget, aimed)
     local crowded = detailBudget and detailBudget.crowded == true
     local allowDetail = (not T("ESP_Declutter")) or aimed or not crowded
     local boxCol = O("ESP_BoxCol")
-    local pTeam, pWanted, pBounty = Config.GetPlayerStats(plr)
+    local pTeam, pWanted, pBounty = "", false, 0
+    if not isDummy then pTeam, pWanted, pBounty = Config.GetPlayerStats(plr) end
     if T("RL_EspColors") then
         local rMode = Config.ActiveRoleMode()
         if rMode == "Medic / Support (Low HP)" and hp and maxHp and maxHp > 0 and (hp / maxHp) < 0.75 then
@@ -48259,7 +48369,7 @@ local function updatePlayer(plr, o, detailBudget, aimed)
             ln.From, ln.To, ln.Color, ln.Thickness = pts[i][1], pts[i][2], boxCol, thick
         end
     end
-    local disguise = plr:GetAttribute("DisguiseName")
+    local disguise = not isDummy and plr:GetAttribute("DisguiseName") or nil
     local maskTag = (T("ESP_Disguise") and type(disguise) == "string" and disguise ~= "") and " [MASK]" or ""
     o.name.Visible = T("ESP_Name")
     o.distanceInName = false
@@ -48476,6 +48586,15 @@ local function updatePlayer(plr, o, detailBudget, aimed)
         end
     end
 end
+local dummyCandidates, dummyObjects = {}, {}
+local dummyCollection = svc("CollectionService")
+for _, model in ipairs(dummyCollection:GetTagged("TrainingDummy")) do dummyCandidates[model] = true end
+track(dummyCollection:GetInstanceAddedSignal("TrainingDummy"):Connect(function(model) dummyCandidates[model] = true end))
+track(dummyCollection:GetInstanceRemovedSignal("TrainingDummy"):Connect(function(model) dummyCandidates[model] = nil end))
+table.insert(Cleanup, function()
+    for model, entry in pairs(dummyObjects) do pcall(destroyObj, entry.object); dummyObjects[model] = nil end
+    table.clear(dummyCandidates)
+end)
 local espErrors = {}
 local active_player_screen
 function ESP.GetAdvancedCoverage(o)
@@ -48501,6 +48620,9 @@ local function updateESP()
         for plr, obj in pairs(ESPObjects) do
             if not plr.Parent then destroyObj(obj); ESPObjects[plr] = nil else hideObj(obj) end
         end
+        for model, entry in pairs(dummyObjects) do
+            if not dummyCandidates[model] then destroyObj(entry.object); dummyObjects[model] = nil else hideObj(entry.object) end
+        end
         return
     end
     if player_uses_gui and player_drawing_available then
@@ -48511,6 +48633,7 @@ local function updateESP()
                 destroyObj(object)
                 ESPObjects[player] = nil
             end
+            for model, entry in pairs(dummyObjects) do destroyObj(entry.object); dummyObjects[model] = nil end
             active_player_screen = screen
         end
     end
@@ -48582,6 +48705,42 @@ local function updateESP()
                 end
             end
         end
+    end
+    if T("ESP_Dummies") then
+        for model in pairs(dummyCandidates) do
+            local valid = model:IsA("Model") and model:IsDescendantOf(Workspace)
+                and model:GetAttribute("Buildable") and model.Parent and model.Parent.Name == "Buildables"
+            if valid then
+                local entry = dummyObjects[model]
+                if not entry then
+                    local object, err = newObj()
+                    if object then
+                        entry = { object = object, proxy = { Character = model } }
+                        dummyObjects[model] = entry
+                    elseif not espErrors[model] then
+                        espErrors[model] = true
+                        warn("[Austerity] Dummy ESP: " .. tostring(err))
+                    end
+                end
+                if entry then
+                    entry.proxy.Name, entry.proxy.DisplayName = model.Name, model.Name
+                    detailBudget.crowded = false
+                    local ok, err = pcall(updatePlayer, entry.proxy, entry.object, detailBudget, false, true)
+                    if not ok then
+                        pcall(hideObj, entry.object)
+                        if not espErrors[model] then espErrors[model] = true; warn("[Austerity] Dummy ESP: " .. tostring(err)) end
+                    else
+                        espErrors[model] = nil
+                    end
+                end
+            end
+        end
+    end
+    for model, entry in pairs(dummyObjects) do
+        local valid = dummyCandidates[model] and model.Parent and model.Parent.Name == "Buildables"
+            and model:IsDescendantOf(Workspace) and model:GetAttribute("Buildable")
+        if not valid then destroyObj(entry.object); dummyObjects[model] = nil; espErrors[model] = nil
+        elseif not T("ESP_Dummies") then hideObj(entry.object) end
     end
     for plr, o in pairs(ESPObjects) do
         if not plr.Parent then destroyObj(o); ESPObjects[plr] = nil; espErrors[plr] = nil end
