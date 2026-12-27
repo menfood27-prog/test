@@ -30342,7 +30342,7 @@ guard("models", function()
 		{ Name = "Tung Tung Sahur", Id = "138151705692565" },
 	};
 
-	local M = { On = false, Pick = nil, Sizes = {}, Rotations = {} };
+	local M = { On = false, Pick = nil, Sizes = {}, Rotations = {}, HeightOffsets = {}, GroundAligned = {} };
 
 	ESP.Models = M;
 
@@ -30793,8 +30793,6 @@ guard("models", function()
 
 		local box, size = clone:GetBoundingBox();
 		local pivotFix = (clone:GetPivot():Inverse() * box):Inverse();
-		local lift = size.Y * 0.5 - root.Size.Y * 0.5 - (human and human.HipHeight or 0);
-
 		clone.Name = "VisualsModelShell";
 		Render.DepthTree(clone, false);
 		local shellParts = {};
@@ -30807,7 +30805,7 @@ guard("models", function()
 
 		hideReal(character);
 
-		local last, lastRotation, hideAt, lastVisible = nil, nil, 0, nil;
+		local last, lastRotation, lastLift, hideAt, lastVisible = nil, nil, nil, 0, nil;
 		local bodyWatch = character.DescendantAdded:Connect(function() if ALIVE and M.On and shell then hideAt = 0 end end);
 		NeverLose:AddSignal(bodyWatch);
 		clone.Destroying:Once(function() bodyWatch:Disconnect() end);
@@ -30826,11 +30824,13 @@ guard("models", function()
 
 			local cf = root.CFrame;
 			local rotation = M.Rotations[def.Name] or 0;
+			local groundLift = size.Y * 0.5 - root.Size.Y * 0.5 - (human and human.Parent and human.HipHeight or 0);
+			local lift = (M.GroundAligned[def.Name] ~= false and groundLift or 0) + (M.HeightOffsets[def.Name] or 0);
 			if os.clock() >= hideAt then hideAt = os.clock() + 0.2; hideReal(character) end;
 
-			if last == cf and lastRotation == rotation then return end;
+			if last == cf and lastRotation == rotation and lastLift == lift then return end;
 
-			last, lastRotation = cf, rotation;
+			last, lastRotation, lastLift = cf, rotation, lift;
 
 			local look, pos = cf.LookVector, cf.Position;
 
@@ -30866,8 +30866,9 @@ guard("models", function()
 		if not sizesDirty or not writefile then return end;
 		local lines = {};
 		for name in pairs(defs) do
-			if M.Sizes[name] or M.Rotations[name] then
-				lines[#lines + 1] = name .. "|" .. tostring(M.Sizes[name] or 1) .. "|" .. tostring(M.Rotations[name] or 0);
+			if M.Sizes[name] or M.Rotations[name] or M.HeightOffsets[name] or M.GroundAligned[name] ~= nil then
+				lines[#lines + 1] = name .. "|" .. tostring(M.Sizes[name] or 1) .. "|" .. tostring(M.Rotations[name] or 0)
+					.. "|" .. tostring(M.HeightOffsets[name] or 0) .. "|" .. (M.GroundAligned[name] == false and "0" or "1");
 			end;
 		end;
 		table.sort(lines);
@@ -30892,6 +30893,19 @@ guard("models", function()
 		queueModelSettingsSave();
 	end;
 	M.SetRotation = setRotation;
+	local function setHeightOffset(name, value)
+		if not ALIVE or not defs[name] then return end;
+		value = tonumber(value);
+		if not value or value ~= value or math.abs(value) == math.huge then return end;
+		M.HeightOffsets[name] = math.clamp(value, -10, 10);
+		queueModelSettingsSave();
+	end;
+	local function setGroundAligned(name, value)
+		if not ALIVE or not defs[name] or type(value) ~= "boolean" then return end;
+		M.GroundAligned[name] = value;
+		queueModelSettingsSave();
+	end;
+	M.SetHeightOffset, M.SetGroundAligned = setHeightOffset, setGroundAligned;
 	local function setSize(name, value)
 		if not ALIVE or not defs[name] then return end;
 		value = tonumber(value);
@@ -30919,12 +30933,15 @@ guard("models", function()
 		if not ok or type(body) ~= "string" then return end;
 
 		for line in string.gmatch(body, "[^\r\n]+") do
-			local name, value, rotation = string.match(line, "^(.-)|([^|]+)|?(.*)$");
-			value, rotation = tonumber(value), tonumber(rotation);
-
-			if name and defs[name] then
+			local name, rest = string.match(line, "^(.-)|(.+)$");
+			if name and rest and defs[name] then
+				local fields = {};
+				for field in string.gmatch(rest .. "|", "(.-)|") do fields[#fields + 1] = field end;
+				local value, rotation, offset = tonumber(fields[1]), tonumber(fields[2]), tonumber(fields[3]);
 				if value and value == value and math.abs(value) < math.huge then M.Sizes[name] = math.clamp(value, 0.35, 1.25) end;
 				if rotation and rotation == rotation and math.abs(rotation) < math.huge then M.Rotations[name] = math.clamp(rotation, 0, 360) end;
+				if offset and offset == offset and math.abs(offset) < math.huge then M.HeightOffsets[name] = math.clamp(offset, -10, 10) end;
+				if fields[4] == "0" or fields[4] == "1" then M.GroundAligned[name] = fields[4] == "1" end;
 			end;
 		end;
 	end;
@@ -31175,6 +31192,8 @@ guard("models", function()
 		if def.User then
 			items[#items + 1] = { icon = "trash-2", name = "Remove", callback = function() forget(name) end };
 		end;
+		items[#items + 1] = { icon = "move-vertical", name = "Align to character floor: " .. (M.GroundAligned[name] == false and "Off" or "On"),
+			callback = function() setGroundAligned(name, M.GroundAligned[name] == false) end };
 
 		local ok, err = pcall(function()
 			NeverLose.Lib:popup({
@@ -31194,6 +31213,12 @@ guard("models", function()
 					value = M.Rotations[name] or 0,
 					suffix = "°",
 					callback = function(value) setRotation(name, value) end,
+				}, {
+					name = "Height offset",
+					min = -10, max = 10, step = 0.1, precision = 1,
+					value = M.HeightOffsets[name] or 0,
+					suffix = " st",
+					callback = function(value) setHeightOffset(name, value) end,
 				}},
 			});
 		end);
