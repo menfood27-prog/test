@@ -24551,8 +24551,11 @@ guard("shaders", function()
 
 	local SK = { Box = "Off", Body = "Default", Size = 21, Stars = 3000 };
 
-	local mapSky, mapSkyParent, ourSky;
+	local mapSkies, ourSky, selectedFaces = {}, nil, nil;
+	local mapSkyCount, skyLimitWarned = 0, false;
+	local SKY_TRACK_LIMIT = 64;
 	local skyGeneration=0;
+	local nextSkyRecovery = 0;
 
 	local originals={};
 	local bodyProperties={"StarCount","CelestialBodiesShown","SunAngularSize","MoonAngularSize","SunTextureId","MoonTextureId"};
@@ -24571,13 +24574,23 @@ guard("shaders", function()
 	end;
 
 	local function detachMap()
-		if mapSky then return end;
-
-		local existing = Lighting:FindFirstChildOfClass("Sky");
-
-		if existing and existing ~= ourSky then
-			mapSky, mapSkyParent = existing, existing.Parent;
-			pcall(function() existing.Parent = nil end);
+		for _, existing in ipairs(Lighting:GetChildren()) do
+			if existing:IsA("Sky") and existing ~= ourSky then
+				local tracked = mapSkies[existing] ~= nil;
+				if not tracked and mapSkyCount >= SKY_TRACK_LIMIT then
+					if not skyLimitWarned then
+						skyLimitWarned = true;
+						pcall(function() Notification.new({ Title = "Skybox", Content = "Too many changing skies; switch Skybox off to restore them.", Duration = 5 }) end);
+					end;
+				else
+					local parent = existing.Parent;
+					local ok = pcall(function() existing.Parent = nil end);
+					if ok and not tracked and existing.Parent == nil then
+						mapSkies[existing] = parent;
+						mapSkyCount += 1;
+					end;
+				end;
+			end;
 		end;
 	end;
 
@@ -24587,6 +24600,7 @@ guard("shaders", function()
 			pcall(function() ourSky:Destroy() end);
 			ourSky = nil;
 		end;
+		selectedFaces = nil;
 	end;
 
 	local function restoreSky()
@@ -24595,10 +24609,11 @@ guard("shaders", function()
 		table.clear(originals);
 		dropOurs();
 
-		if mapSky then
-			pcall(function() mapSky.Parent = mapSkyParent or Lighting end);
-			mapSky, mapSkyParent = nil, nil;
+		for sky, parent in pairs(mapSkies) do
+			pcall(function() if not sky.Parent then sky.Parent = parent end end);
 		end;
+		table.clear(mapSkies);
+		mapSkyCount, skyLimitWarned = 0, false;
 	end;
 
 	local bodySky;
@@ -24659,6 +24674,11 @@ guard("shaders", function()
 		table.clear(originals);
 	end);
 
+	local function rememberFaces(sky)
+		local faces = {};
+		for _, property in pairs(SKY_FACES) do faces[property] = sky[property] end;
+		selectedFaces = faces;
+	end;
 	local function applyFaces(faces)
 		detachMap();
 		dropOurs();
@@ -24672,6 +24692,7 @@ guard("shaders", function()
 
 		sky.Parent = Lighting;
 		ourSky = sky;
+		rememberFaces(sky);
 
 		applyBody();
 	end;
@@ -24710,6 +24731,7 @@ guard("shaders", function()
 			found.Name = NeverLose.RandomString();
 			found.Parent = Lighting;
 			ourSky = found;
+			rememberFaces(found);
 			for _, object in ipairs(objects) do if object ~= found then object:Destroy() end end;
 			applyBody();
 		end);
@@ -24718,6 +24740,7 @@ guard("shaders", function()
 	local function applySky()
 		skyGeneration=skyGeneration+1;
 		if ESP.AdvancedSkyActive then return end;
+		nextSkyRecovery = os.clock() + 15;
 
 		pcall(applyAir);
 		if ESP.ApplyLighting then pcall(ESP.ApplyLighting) end;
@@ -24745,6 +24768,29 @@ guard("shaders", function()
 			applyAsset(SKY_ASSETS[SK.Box]);
 		end;
 	end;
+
+	local function keepSelectedSky()
+		if not ALIVE or ESP.AdvancedSkyActive or SK.Box == "Off" then return end;
+		if not ourSky then
+			if os.clock() >= nextSkyRecovery and (SKYBOXES[SK.Box] or SKY_ASSETS[SK.Box]) then applySky() end;
+			return;
+		end;
+		local ok = pcall(function()
+			if ourSky.Parent ~= Lighting then ourSky.Parent = Lighting end;
+			detachMap();
+			for property, value in pairs(selectedFaces or {}) do
+				if ourSky[property] ~= value then ourSky[property] = value end;
+			end;
+		end);
+		if not ok then dropOurs(); applySky() end;
+	end;
+	local skyKeepElapsed = 0;
+	NeverLose:AddSignal(RunService.Heartbeat:Connect(function(dt)
+		skyKeepElapsed += dt;
+		if skyKeepElapsed < 0.25 then return end;
+		skyKeepElapsed = 0;
+		keepSelectedSky();
+	end));
 
 	ESP.Sky = SK;
 	ESP.RestoreSky = restoreSky;
