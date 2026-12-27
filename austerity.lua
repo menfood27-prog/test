@@ -20600,9 +20600,101 @@ task.spawn(function() if Remote.current() then Remote.bootstrap() end end);
 bootstrap.stage = "features";
 
 local drawn = setmetatable({}, { __mode = "k" });
+local drawGui;
+local function drawGuiRoot()
+	local parent = LocalPlayer:FindFirstChildOfClass("PlayerGui");
+	assert(parent, "PlayerGui unavailable for drawing fallback");
+	if drawGui and drawGui.Parent == parent then return drawGui end;
+	if drawGui then drawGui:Destroy() end;
+	drawGui = Instance.new("ScreenGui");
+	drawGui.Name, drawGui.ResetOnSpawn, drawGui.IgnoreGuiInset = "VisualsDrawingFallback", false, true;
+	drawGui.DisplayOrder, drawGui.ZIndexBehavior = 15, Enum.ZIndexBehavior.Sibling;
+	pcall(function() drawGui.ScreenInsets = Enum.ScreenInsets.None end);
+	drawGui.Parent = parent;
+	return drawGui;
+end;
+onUnload("drawing fallback", function() if drawGui then drawGui:Destroy(); drawGui = nil end end);
+
+local function drawFallback(class)
+	assert(class == "Line" or class == "Square" or class == "Text", "Unsupported drawing fallback: " .. tostring(class));
+	local gui = Instance.new(class == "Text" and "TextLabel" or "Frame");
+	gui.Name, gui.BorderSizePixel, gui.BackgroundTransparency, gui.Visible = "Drawing" .. class, 0, 1, false;
+	gui.Parent = drawGuiRoot();
+	local state = {
+		Visible = false, Position = Vector2.zero, Size = class == "Text" and 13 or Vector2.zero,
+		From = Vector2.zero, To = Vector2.zero, Color = Color3.new(1, 1, 1), Transparency = 1,
+		Thickness = 1, Filled = false, Center = false, Outline = false, OutlineColor = Color3.new(0, 0, 0),
+		Text = "", Font = 0, ZIndex = 1,
+	};
+	local stroke;
+	if class == "Line" then
+		gui.AnchorPoint = Vector2.new(0.5, 0.5);
+	elseif class == "Square" then
+		stroke = Instance.new("UIStroke");
+		stroke.ApplyStrokeMode, stroke.Color, stroke.Thickness, stroke.Parent = Enum.ApplyStrokeMode.Border, state.Color, 1, gui;
+	elseif class == "Text" then
+		gui.Font, gui.TextXAlignment, gui.TextYAlignment = Enum.Font.Code, Enum.TextXAlignment.Left, Enum.TextYAlignment.Top;
+		gui.TextColor3, gui.TextStrokeColor3, gui.TextStrokeTransparency = state.Color, state.OutlineColor, 1;
+		gui.Text, gui.TextSize, gui.Size = "", state.Size, UDim2.fromOffset(320, state.Size + 4);
+	end;
+	local removed = false;
+	local function paint()
+		if removed then return end;
+		local alpha = 1 - math.clamp(state.Transparency, 0, 1);
+		gui.Visible, gui.ZIndex = state.Visible, math.max(1, math.floor(tonumber(state.ZIndex) or 1));
+		if class == "Line" then
+			local delta, center = state.To - state.From, (state.From + state.To) / 2;
+			gui.Position, gui.Size = UDim2.fromOffset(center.X, center.Y), UDim2.fromOffset(delta.Magnitude, math.max(0, state.Thickness));
+			gui.Rotation, gui.BackgroundColor3, gui.BackgroundTransparency = math.deg(math.atan2(delta.Y, delta.X)), state.Color, alpha;
+		elseif class == "Square" then
+			gui.Position = UDim2.fromOffset(state.Position.X, state.Position.Y);
+			gui.Size = UDim2.fromOffset(math.max(0, state.Size.X), math.max(0, state.Size.Y));
+			gui.BackgroundColor3, gui.BackgroundTransparency = state.Color, state.Filled and alpha or 1;
+			stroke.Color, stroke.Thickness, stroke.Transparency = state.Color, math.max(0, state.Thickness), state.Filled and 1 or alpha;
+		else
+			local fontSize = math.max(1, tonumber(state.Size) or 13);
+			gui.Position, gui.Size = UDim2.fromOffset(state.Position.X, state.Position.Y), UDim2.fromOffset(320, fontSize + 4);
+			gui.AnchorPoint = Vector2.new(state.Center and 0.5 or 0, 0);
+			gui.TextXAlignment = state.Center and Enum.TextXAlignment.Center or Enum.TextXAlignment.Left;
+			gui.Text, gui.TextSize, gui.TextColor3 = tostring(state.Text), fontSize, state.Color;
+			gui.TextTransparency, gui.TextStrokeColor3 = alpha, state.OutlineColor;
+			gui.TextStrokeTransparency = state.Outline and alpha or 1;
+		end;
+	end;
+	local proxy;
+	local function remove()
+		if removed then return end;
+		removed = true;
+		drawn[proxy] = nil;
+		gui:Destroy();
+	end;
+	proxy = setmetatable({}, {
+		__index = function(_, key)
+			if key == "Destroy" or key == "Remove" then return remove end;
+			if key == "TextBounds" and class == "Text" then return gui.TextBounds end;
+			return state[key];
+		end,
+		__newindex = function(_, key, value)
+			if removed or state[key] == value then return end;
+			state[key] = value;
+			if key == "Font" and class == "Text" then
+				local fonts = { [0] = Enum.Font.Gotham, [1] = Enum.Font.SourceSans, [2] = Enum.Font.Code, [3] = Enum.Font.Gotham };
+				if fonts[value] then gui.Font = fonts[value] end;
+			end;
+			paint();
+		end,
+	});
+	paint();
+	return proxy;
+end;
 
 local function drawNew(class)
-	local object = Drawing.new(class);
+	local object;
+	if type(Drawing) == "table" and type(Drawing.new) == "function" then
+		local ok, result = pcall(Drawing.new, class);
+		if ok then object = result end;
+	end;
+	if not object then object = drawFallback(class) end;
 	drawn[object] = class;
 	return object;
 end;
