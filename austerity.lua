@@ -50198,8 +50198,12 @@ end)()
     local params = RaycastParams.new()
     params.FilterType, params.IgnoreWater = Enum.RaycastFilterType.Exclude, true
     local focused = false
+    local releaseHeld
     track(UIS.WindowFocused:Connect(function() focused = true end))
-    track(UIS.WindowFocusReleased:Connect(function() focused = false end))
+    track(UIS.WindowFocusReleased:Connect(function()
+        focused = false
+        if releaseHeld then releaseHeld() end
+    end))
     track(UIS.InputBegan:Connect(function(input)
         local kind = input.UserInputType
         if kind == Enum.UserInputType.Touch or kind == Enum.UserInputType.MouseButton1
@@ -50443,7 +50447,7 @@ end)()
         return state.Reloading == true
     end
     local held, releaseAt, target, targetSince, nextShot, nextReload = nil, 0, nil, 0, 0, 0
-    local function release()
+    releaseHeld = function()
         if held then
             local tool = held
             held = nil
@@ -50462,7 +50466,7 @@ end)()
     end
     track(RunService.Heartbeat:Connect(function()
         local now = os.clock()
-        if held and (now >= releaseAt or not canRun()) then release() end
+        if held and (now >= releaseAt or held.Parent ~= LP.Character or not canRun()) then releaseHeld() end
         if T("WPN_AutoReload") and not Unloaded and not held and now >= nextReload
             and gameFocused() and not Library.Toggled and not UIS:GetFocusedTextBox() then
             nextReload = now + 0.75
@@ -50498,7 +50502,7 @@ end)()
             end
         end
     end))
-    table.insert(Cleanup, release)
+    table.insert(Cleanup, releaseHeld)
 end)()
 
 local Ground = { known = {}, items = {}, tracking = false }
