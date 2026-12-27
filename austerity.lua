@@ -42106,11 +42106,17 @@ guard("assets", function()
 		lastKillSignalAt = now;
 		if duplicate then return false end;
 		local name = chooseKill();
-		local base = template(name);
-		if not (c and c.on and base) then return false end;
+		local valid, base = pcall(template, name);
+		if not (valid and c and c.on and base) then return false end;
+		local s;
 		local ok = pcall(function()
-			if playingKill and playingKill.Parent then playingKill:Stop(); activeSounds[playingKill] = nil; playingKill:Destroy() end;
-			local s = base:Clone();
+			if playingKill then
+				local old = playingKill;
+				playingKill, activeSounds[old] = nil, nil;
+				pcall(function() old:Stop() end);
+				pcall(function() old:Destroy() end);
+			end;
+			s = base:Clone();
 			s.Name = "VisualsKillSound";
 			playingKill = s;
 			activeSounds[s] = true;
@@ -42122,14 +42128,20 @@ guard("assets", function()
 				activeSounds[s] = nil; s:Destroy();
 			end);
 		end);
+		if not ok and s then
+			if playingKill == s then playingKill = nil end;
+			activeSounds[s] = nil;
+			pcall(function() s:Destroy() end);
+		end;
 		return ok;
 	end;
 
 	local function playNamed(name, pool, volume, reportLoad)
-		local id = resolve(name, pool);
-		if not id or name == "Off" then return false end;
+		local resolved, id = pcall(resolve, name, pool);
+		if not resolved or not id or name == "Off" then return false end;
+		local s;
 		local ok = pcall(function()
-			local s = ownedSound();
+			s = ownedSound();
 			activeSounds[s] = true;
 			s.Name, s.SoundId, s.Volume = "VisualsHitSound", id, volume;
 			s.Looped, s.Parent = false, soundService;
@@ -42137,6 +42149,10 @@ guard("assets", function()
 			s:Play();
 			task.delay(8, function() activeSounds[s] = nil; s:Destroy() end);
 		end);
+		if not ok and s then
+			activeSounds[s] = nil;
+			pcall(function() s:Destroy() end);
+		end;
 		return ok;
 	end;
 
