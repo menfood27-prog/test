@@ -19691,6 +19691,7 @@ Intensity	Интенсивность
 Sky & Atmosphere (Animated)	Небо и атмосфера
 Sky preset	Пресет неба
 Skybox	Небо
+Selected sky could not be loaded; retrying while it remains selected.	Не удалось загрузить выбранное небо. Пока оно выбрано, загрузка будет повторяться.
 Star count	Количество звёзд
 Sun / Moon	Солнце / Луна
 Sun rays	Солнечные лучи
@@ -24679,11 +24680,26 @@ guard("shaders", function()
 
 	local SK = { Box = "Off", Body = "Default", Size = 21, Stars = 3000 };
 
-	local mapSkies, ourSky, selectedFaces = {}, nil, nil;
+	local mapSkies, ourSky, selectedFaces, appliedSkyLabel = {}, nil, nil, nil;
 	local mapSkyCount, skyLimitWarned = 0, false;
 	local SKY_TRACK_LIMIT = 64;
 	local skyGeneration=0;
 	local nextSkyRecovery = 0;
+	local skyPending, skyFailureReported, skyNeedsRetry = nil, nil, false;
+	local function finishSkyLoad(generation, picked, success)
+		if not ALIVE or ESP.AdvancedSkyActive or generation ~= skyGeneration or SK.Box ~= picked then return end;
+		if skyPending == generation then skyPending = nil end;
+		if success then
+			skyFailureReported, skyNeedsRetry = nil, false;
+		else
+			skyNeedsRetry = true;
+			nextSkyRecovery = os.clock() + 15;
+			if skyFailureReported ~= picked then
+				skyFailureReported = picked;
+				pcall(function() Notification.new({ Title = "Skybox", Content = "Selected sky could not be loaded; retrying while it remains selected.", Duration = 5 }) end);
+			end;
+		end;
+	end;
 
 	local originals={};
 	local bodyProperties={"StarCount","CelestialBodiesShown","SunAngularSize","MoonAngularSize","SunTextureId","MoonTextureId"};
@@ -24728,11 +24744,12 @@ guard("shaders", function()
 			pcall(function() ourSky:Destroy() end);
 			ourSky = nil;
 		end;
-		selectedFaces = nil;
+		selectedFaces, appliedSkyLabel = nil, nil;
 	end;
 
 	local function restoreSky()
 		skyGeneration=skyGeneration+1;
+		skyPending, skyFailureReported, skyNeedsRetry = nil, nil, false;
 		for sky in pairs(originals) do restoreBody(sky) end;
 		table.clear(originals);
 		dropOurs();
@@ -24820,6 +24837,7 @@ guard("shaders", function()
 
 		sky.Parent = Lighting;
 		ourSky = sky;
+		appliedSkyLabel = SK.Box;
 		rememberFaces(sky);
 
 		applyBody();
@@ -24827,10 +24845,11 @@ guard("shaders", function()
 
 	local function applyAsset(id)
 		local picked, epoch = SK.Box, skyGeneration;
+		skyPending = epoch;
 
 		task.spawn(function()
-			local ok, objects = Remote.objects(function() return game:GetObjects("rbxassetid://" .. id) end);
-			if not ok or type(objects) ~= "table" then return end;
+			local ok, loaded, objects = pcall(Remote.objects, function() return game:GetObjects("rbxassetid://" .. id) end);
+			if not ok or not loaded or type(objects) ~= "table" then finishSkyLoad(epoch, picked, false); return end;
 
 			local found;
 
@@ -24850,23 +24869,28 @@ guard("shaders", function()
 
 			if not found or not ALIVE or SK.Box ~= picked or skyGeneration ~= epoch then
 				for _, object in ipairs(objects) do object:Destroy() end;
+				finishSkyLoad(epoch, picked, false);
 				return;
 			end;
 
-			detachMap();
-			dropOurs();
-
-			found.Name = NeverLose.RandomString();
-			found.Parent = Lighting;
-			ourSky = found;
-			rememberFaces(found);
-			for _, object in ipairs(objects) do if object ~= found then object:Destroy() end end;
-			applyBody();
+			local applied = pcall(function()
+				detachMap();
+				dropOurs();
+				found.Name = NeverLose.RandomString();
+				found.Parent = Lighting;
+				ourSky, appliedSkyLabel = found, picked;
+				rememberFaces(found);
+				applyBody();
+			end);
+			for _, object in ipairs(objects) do if object ~= found or not applied then pcall(function() object:Destroy() end) end end;
+			if not applied and ourSky == found then dropOurs() end;
+			finishSkyLoad(epoch, picked, applied);
 		end);
 	end;
 
 	local function applySky()
 		skyGeneration=skyGeneration+1;
+		skyPending, skyNeedsRetry = nil, false;
 		if ESP.AdvancedSkyActive then return end;
 		nextSkyRecovery = os.clock() + 15;
 
@@ -24883,14 +24907,21 @@ guard("shaders", function()
 			if entry.files then
 				local picked = SK.Box;
 				local generation = skyGeneration;
+				skyPending = generation;
 
 				task.spawn(function()
-					local faces = resolveSky(entry);
-
-					if faces and ALIVE and generation == skyGeneration and SK.Box == picked then applyFaces(faces) end;
+					local ok, faces = pcall(resolveSky, entry);
+					if not ALIVE or generation ~= skyGeneration or SK.Box ~= picked or ESP.AdvancedSkyActive then return end;
+					local applied = false;
+					if ok and faces then
+						applied = pcall(applyFaces, faces);
+						if not applied and appliedSkyLabel == picked then dropOurs() end;
+					end;
+					finishSkyLoad(generation, picked, applied);
 				end);
 			else
 				applyFaces(entry);
+				skyFailureReported = nil;
 			end;
 		elseif SKY_ASSETS[SK.Box] then
 			applyAsset(SKY_ASSETS[SK.Box]);
@@ -24899,10 +24930,9 @@ guard("shaders", function()
 
 	local function keepSelectedSky()
 		if not ALIVE or ESP.AdvancedSkyActive or SK.Box == "Off" then return end;
-		if not ourSky then
-			if os.clock() >= nextSkyRecovery and (SKYBOXES[SK.Box] or SKY_ASSETS[SK.Box]) then applySky() end;
-			return;
-		end;
+		if not skyPending and (not ourSky or appliedSkyLabel ~= SK.Box or skyNeedsRetry)
+			and os.clock() >= nextSkyRecovery and (SKYBOXES[SK.Box] or SKY_ASSETS[SK.Box]) then applySky() end;
+		if not ourSky then return end;
 		local ok = pcall(function()
 			if ourSky.Parent ~= Lighting then ourSky.Parent = Lighting end;
 			detachMap();
@@ -24910,7 +24940,7 @@ guard("shaders", function()
 				if ourSky[property] ~= value then ourSky[property] = value end;
 			end;
 		end);
-		if not ok then dropOurs(); applySky() end;
+		if not ok then dropOurs(); if not skyPending then applySky() end end;
 	end;
 	local skyKeepElapsed = 0;
 	NeverLose:AddSignal(RunService.Heartbeat:Connect(function(dt)
