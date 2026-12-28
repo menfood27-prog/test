@@ -19534,6 +19534,14 @@ Auto bail	Автоматический залог
 Job	Профессия
 Refresh jobs	Обновить список профессий
 Request selected job	Выбрать профессию
+Job shop	Магазин профессии
+Shop item and price	Предмет и цена
+Refresh job shop	Обновить магазин профессии
+Buy selected shop item	Купить выбранный предмет
+Refresh shop first	Сначала обновите магазин
+Prices come from the game and can change before the server processes a purchase.	Цена берётся из игры и может измениться до обработки покупки сервером.
+One request per press. The game's shop hook and server rules still apply.	Одно нажатие отправляет один запрос с учётом обработчика магазина и правил сервера.
+After a final response, switch auto claim off and on to retry.	После окончательного ответа выключите и включите автополучение, чтобы повторить.
 Keybind	Клавиши
 Home	Главная
 Objects	Объекты
@@ -45814,12 +45822,12 @@ end
     -- PlayerGui/0024_Rewards, 0061_Prison, 0005_MainMenu; ReplicatedStorage/0220_TeamHandler. Live build unknown.
     local binding = { events="Events", stats="Stats", modules="Modules", handler="TeamHandler", reward="Rewards",
         claim="ClaimFreeCash", reply="FreeCash", claimed="FreeCashClaimed", bail="Bail", prison="InPrison",
-        team="Team", wanted="Wanted", setTeam="SetTeam" }
+        team="Team", wanted="Wanted", setTeam="SetTeam", tools="Tools", price="Price", ui="UI", uiHandler="UIHandler", buyItem="BuyTeamShopItem" }
     local storage = svc("ReplicatedStorage")
     local rewardGroup = Tabs.Economy:AddLeftGroupbox("One-time reward", "gift")
     local jobGroup = Tabs.Economy:AddRightGroupbox("Change job", "briefcase")
     local bailGroup = Tabs.Economy:AddLeftGroupbox("Bail", "shield")
-    local rewardBusy, jobBusy = false, false
+    local rewardBusy, jobBusy, rewardAutoBlocked = false, false, false
     local rewardNext, bailNext, bailSentence, bailAttempts = 0, 0, nil, 0
     local jobNames = {}
     local function stat(name, kind)
@@ -45837,7 +45845,15 @@ end
         if item and item:IsA("RemoteEvent") then return item end
     end
     local function requestReward(automatic)
-        if Unloaded or rewardBusy or os.clock() < rewardNext then return end
+        if Unloaded or (automatic and rewardAutoBlocked) then return end
+        if rewardBusy then
+            if not automatic then notify("Reward", "A reward request is already in progress") end
+            return
+        end
+        if os.clock() < rewardNext then
+            if not automatic then notify("Reward", "Please wait before retrying") end
+            return
+        end
         local claimed, event = stat(binding.claimed, "number"), remote(binding.reward)
         if claimed == nil or not event then
             if not automatic then notify("Reward", "Reward state or event unavailable") end
@@ -45849,12 +45865,16 @@ end
         end
         local age = event:GetAttribute("MinAccountDays")
         if type(age) == "number" and LP.AccountAge < age then
-            rewardNext = os.clock() + 300
-            if not automatic then notify("Reward", "Account age requirement is not met") end
+            if automatic then rewardAutoBlocked = true end
+            notify("Reward", "Account age requirement is not met")
             return
         end
         rewardBusy, rewardNext = true, os.clock() + 30
         task.spawn(function()
+            if Unloaded or (automatic and not T("EC_AutoReward")) or stat(binding.claimed, "number") ~= 0 or remote(binding.reward) ~= event then
+                rewardBusy = false
+                return
+            end
             local reply
             local connection = event.OnClientEvent:Connect(function(kind, result)
                 if kind == binding.reply and type(result) == "string" and #result <= 128 then reply = result end
@@ -45869,7 +45889,7 @@ end
             if Unloaded then return end
             if not ok then notify("Reward", "Could not send request")
             elseif reply then
-                if reply == "NotInGroup" then rewardNext = os.clock() + 300 end
+                if reply == "Paid" or reply == "Already" or reply == "NotInGroup" then rewardAutoBlocked = true end
                 notify("Reward", "Server reported: " .. reply .. "; check your balance")
             else
                 local current = stat(binding.claimed, "number")
@@ -45879,9 +45899,16 @@ end
     end
     rewardGroup:AddLabel("Uses the game's one-time reward request. Group and account requirements still apply.", true)
     rewardGroup:AddButton({ Text="Claim one-time reward", Func=function() requestReward(false) end })
-    rewardGroup:AddToggle("EC_AutoReward", { Text="Auto claim one-time reward", Default=false })
+    rewardGroup:AddToggle("EC_AutoReward", { Text="Auto claim one-time reward", Default=false, Callback=function(enabled)
+        if enabled then rewardAutoBlocked = false end
+    end })
+    rewardGroup:AddLabel("After a final response, switch auto claim off and on to retry.", true)
     local function requestBail(automatic)
-        if Unloaded or os.clock() < bailNext then return end
+        if Unloaded then return end
+        if os.clock() < bailNext then
+            if not automatic then notify("Bail", "Please wait before retrying") end
+            return
+        end
         local prison, amount, event = stat(binding.prison, "number"), stat(binding.bail, "number"), remote(binding.bail)
         local ok, now = pcall(function() return Workspace:GetServerTimeNow() end)
         if not ok or type(now) ~= "number" or now ~= now or math.abs(now) == math.huge or not prison or not amount or not event then
@@ -45949,6 +45976,125 @@ end
         end)
     end })
     jobGroup:AddLabel("Job availability and access are decided by the game server.", true)
+    ;(function()
+        local group = Tabs.Economy:AddRightGroupbox("Job shop", "shopping-cart")
+        local state, refreshGeneration, requestBusy, nextRequest = nil, 0, false, 0
+        local function lookupPrice(name)
+            local toolsFolder = storage:FindFirstChild(binding.tools)
+            local item = toolsFolder and toolsFolder:FindFirstChild(name)
+            local itemStats = item and item:FindFirstChild(binding.stats)
+            local price = itemStats and itemStats:FindFirstChild(binding.price)
+            if not (price and price:IsA("ValueBase")) then return nil end
+            local ok, value = pcall(function() return price.Value end)
+            if not ok or type(value) ~= "number" or value ~= value or value < 0 or value >= math.huge then return nil end
+            return value
+        end
+        local function modules()
+            local folder = storage:FindFirstChild(binding.modules)
+            local teamModule = folder and folder:FindFirstChild(binding.handler)
+            local playerGui = LP:FindFirstChildOfClass("PlayerGui")
+            local ui = playerGui and playerGui:FindFirstChild(binding.ui)
+            local uiModule = ui and ui:FindFirstChild(binding.uiHandler)
+            if not (teamModule and teamModule:IsA("ModuleScript") and uiModule and uiModule:IsA("ModuleScript")) then return nil end
+            return teamModule, uiModule
+        end
+        local function shopList(handler, team)
+            if type(handler) ~= "table" or type(handler.ShopFor) ~= "function" then return nil end
+            local ok, result = pcall(handler.ShopFor, team)
+            if not ok or type(result) ~= "table" then return nil end
+            return result
+        end
+        local function listed(list, name)
+            for i = 1, math.min(#list, 256) do if list[i] == name then return true end end
+            return false
+        end
+        local function refresh()
+            refreshGeneration = refreshGeneration + 1
+            local generation = refreshGeneration
+            state = nil
+            task.spawn(function()
+                local team = stat(binding.team, "string")
+                local teamModule, uiModule = modules()
+                if not team or not teamModule then notify("Shop", "Player team or game modules unavailable"); return end
+                local ok1, handler = pcall(require, teamModule)
+                local ok2, uiHandler = pcall(require, uiModule)
+                if Unloaded or generation ~= refreshGeneration then return end
+                local currentModule, currentUi = modules()
+                if not ok1 or not ok2 or type(uiHandler) ~= "table" or currentModule ~= teamModule or currentUi ~= uiModule
+                    or stat(binding.team, "string") ~= team then
+                    notify("Shop", "Game modules or team changed; refresh again"); return
+                end
+                local list = shopList(handler, team)
+                if not list then notify("Shop", "Game shop list unavailable"); return end
+                local labels, items = {}, {}
+                for i = 1, math.min(#list, 256) do
+                    local name = list[i]
+                    if type(name) == "string" and #name > 0 and #name <= 128 then
+                        local price = lookupPrice(name)
+                        if price then
+                            local label = name .. " | £" .. tostring(price)
+                            if not items[label] then labels[#labels + 1], items[label] = label, { name=name, price=price } end
+                        end
+                    end
+                end
+                if Unloaded or generation ~= refreshGeneration then return end
+                currentModule, currentUi = modules()
+                if currentModule ~= teamModule or currentUi ~= uiModule or stat(binding.team, "string") ~= team then
+                    notify("Shop", "Game modules or team changed; refresh again"); return
+                end
+                if #labels == 0 then notify("Shop", "No items with a readable price"); return end
+                table.sort(labels)
+                state = { team=team, teamModule=teamModule, uiModule=uiModule, handler=handler, uiHandler=uiHandler, items=items }
+                if Options.EC_ShopItem then Options.EC_ShopItem:SetValues(labels) end
+                notify("Shop", "Loaded " .. tostring(#labels) .. " items for " .. team)
+            end)
+        end
+        local function valid(snapshot, item)
+            local teamModule, uiModule = modules()
+            if state ~= snapshot or teamModule ~= snapshot.teamModule or uiModule ~= snapshot.uiModule
+                or stat(binding.team, "string") ~= snapshot.team then return false end
+            local list = shopList(snapshot.handler, snapshot.team)
+            if not list or not listed(list, item.name) or lookupPrice(item.name) ~= item.price then return false end
+            teamModule, uiModule = modules()
+            return state == snapshot and teamModule == snapshot.teamModule and uiModule == snapshot.uiModule
+                and stat(binding.team, "string") == snapshot.team
+        end
+        local function purchase()
+            if Unloaded or requestBusy or os.clock() < nextRequest then return end
+            local snapshot = state
+            local item = snapshot and snapshot.items[O("EC_ShopItem")]
+            if not item then notify("Shop", "Refresh the shop and select an item"); return end
+            requestBusy = true
+            task.spawn(function()
+                if not valid(snapshot, item) then
+                    requestBusy = false; notify("Shop", "Job, item or price changed; refresh the shop"); return
+                end
+                local hook = snapshot.uiHandler.ShopHook
+                if type(hook) == "function" then
+                    local ok, intercepted = pcall(hook, item.name)
+                    if not ok then requestBusy = false; notify("Shop", "Game shop hook failed; request not sent"); return end
+                    if intercepted then requestBusy = false; notify("Shop", "Game handled or blocked this item"); return end
+                end
+                if Unloaded or not valid(snapshot, item) then
+                    requestBusy = false; if not Unloaded then notify("Shop", "Job, item or price changed; refresh the shop") end; return
+                end
+                if Unloaded or snapshot.uiHandler.ShopHook ~= hook then
+                    requestBusy = false; if not Unloaded then notify("Shop", "Game shop hook changed; try again") end; return
+                end
+                local event = remote(binding.buyItem)
+                if not event then requestBusy = false; notify("Shop", "Purchase event unavailable"); return end
+                nextRequest = os.clock() + 1
+                local ok = pcall(function() event:FireServer(item.name) end)
+                requestBusy = false
+                notify("Shop", ok and ("Request sent for " .. item.name .. "; check inventory and balance") or "Could not send purchase request")
+            end)
+        end
+        group:AddLabel("Prices come from the game and can change before the server processes a purchase.", true)
+        group:AddDropdown("EC_ShopItem", { Text="Shop item and price", Values={ "Refresh shop first" }, Default=1 })
+        group:AddButton({ Text="Refresh job shop", Func=refresh })
+        group:AddButton({ Text="Buy selected shop item", Func=purchase })
+        group:AddLabel("One request per press. The game's shop hook and server rules still apply.", true)
+    end)()
     task.spawn(function()
         while not Unloaded do
             if T("EC_AutoReward") then requestReward(true) end
