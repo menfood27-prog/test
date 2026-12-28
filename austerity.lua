@@ -20135,6 +20135,12 @@ Keybind List	Список клавиш
 Menu Keybind	Клавиша меню
 Menu Size	Размер меню
 Mobile buttons	Кнопки на телефоне
+Done moving	Готово
+Action unavailable	Действие недоступно
+Action failed; check console	Ошибка действия; проверьте консоль
+Control unavailable	Переключатель недоступен
+Control failed; check console	Ошибка переключателя; проверьте консоль
+Tap Done moving and close the menu to use the buttons again.	Нажмите «Готово» и закройте меню, чтобы снова пользоваться кнопками.
 Remove all buttons	Удалить все кнопки
 All buttons removed	Все кнопки удалены
 Move buttons	Переместить кнопки
@@ -45193,14 +45199,40 @@ end
 function Group:AddToggle(id, config)
     local state = { Value = config.Default == true, Kind = "toggle" }
     Toggles[id] = state
+    local element, lastDelivered
     local function changed(v)
-        state.Value = v == true
-        if config.Callback then config.Callback(state.Value) end
+        local value = v == true
+        if element and type(element.GetValue) == "function" then
+            local ok, current = pcall(element.GetValue, element)
+            if ok and type(current) == "boolean" and current ~= value then return end
+        end
+        state.Value = value
+        if lastDelivered == value and not (NeverLose.Lib and NeverLose.Lib.configApplying) then return end
+        lastDelivered = value
+        if config.Callback then
+            if NeverLose.Lib and NeverLose.Lib.configApplying then
+                config.Callback(value)
+            else
+                local ok, err = pcall(config.Callback, value)
+                if not ok then
+                    if lastDelivered == value then lastDelivered = nil end
+                    warn("[Austerity] Toggle callback " .. tostring(id) .. ": " .. tostring(err))
+                    local text = "Control failed; check console"
+                    if type(NeverLose.Lib.Translate) == "function" then text = NeverLose.Lib:Translate(text) end
+                    pcall(function() Library:Notify({ Title = "Controls", Description = text .. ": " .. tostring(id), Time = 5 }) end)
+                end
+            end
+        end
     end
-    local element = self.tab:AddToggle(id, {Text = config.Text, Default = state.Value, Callback = changed})
+    element = self.tab:AddToggle(id, {Text = config.Text, Default = state.Value, Callback = changed})
     function state:SetValue(v)
         if type(v) ~= "boolean" then return false end
-        if element and element.SetValue then element:SetValue(v) else changed(v) end
+        if element and element.SetValue then
+            element:SetValue(v)
+            local ok, current = false, nil
+            if type(element.GetValue) == "function" then ok, current = pcall(element.GetValue, element) end
+            if ok and type(current) == "boolean" then self.Value = current else self.Value = v end
+        else changed(v) end
         return true
     end
     return attach(self, state)
@@ -45214,10 +45246,14 @@ function Group:AddSlider(id, config)
             state.Value = tonumber(v) or state.Value
             if config.Callback then config.Callback(state.Value) end
         end})
-    function state:SetValue(v)
+    function state:SetValue(v, quiet)
         if type(v) ~= "number" or v ~= v or math.abs(v) == math.huge then return false end
         self.Value = math.clamp(v, config.Min, config.Max)
-        if element and element.SetValue then element:SetValue(self.Value) end
+        if element and element.SetValue then
+            local native = quiet and element.__el
+            if type(native) == "table" and type(native.set) == "function" then native:set(self.Value, true)
+            else element:SetValue(self.Value) end
+        end
         return true
     end
     return attach(self, state)
@@ -45322,8 +45358,31 @@ function Group:AddInput(id, config)
 end
 local function T(n) local t = Toggles[n]; return t ~= nil and t.Value == true end
 local function O(n) local o = Options[n]; return o and o.Value end
+function Config.Toggle(id)
+    local toggle = Toggles[id]
+    if not (toggle and type(toggle.SetValue) == "function") then return false end
+    local ok, result = pcall(toggle.SetValue, toggle, not toggleValue(id, toggle.Value == true))
+    if not ok then warn("[Austerity] Toggle " .. tostring(id) .. ": " .. tostring(result)); return false end
+    return result ~= false
+end
 local function notify(title, text)
     pcall(function() Library:Notify({ Title = title, Description = text, Time = 4 }) end)
+end
+function Config.ControlError(title, message, value)
+    local function tr(text)
+        return type(NeverLose.Lib.Translate) == "function" and NeverLose.Lib:Translate(text) or text
+    end
+    notify(tr(title), tr(message) .. ": " .. tr(tostring(value)))
+end
+function Config.RunAction(id)
+    local action = Config.Actions and Config.Actions[id]
+    if type(action) ~= "function" then Config.ControlError("Controls", "Action unavailable", id); return false end
+    local ok, err = pcall(action)
+    if not ok then
+        warn("[Austerity] Action " .. tostring(id) .. ": " .. tostring(err))
+        Config.ControlError("Controls", "Action failed; check console", id)
+    end
+    return ok
 end
 local Unloaded = false
 local Connections, Cleanup = {}, {}
@@ -47044,7 +47103,7 @@ do
         if input.UserInputType == Enum.UserInputType.MouseButton1 then teleport(UIS:GetMouseLocation())
         elseif T("MV_Hotkeys") and (UIS:IsKeyDown(Enum.KeyCode.LeftAlt) or UIS:IsKeyDown(Enum.KeyCode.RightAlt)) then
             local key = keys[input.KeyCode]
-            if key then Toggles[key]:SetValue(not T(key)) end
+            if key then Config.Toggle(key) end
         end
     end))
     track(UIS.TouchTapInWorld:Connect(function(position, processed) if not processed then teleport(position, false, true) end end))
@@ -47624,11 +47683,11 @@ do
                 if spec.hold then
                     Config.AimHold.key = name
                     break
-                elseif spec.action and Config.Actions and Config.Actions[spec.action] then
-                    pcall(Config.Actions[spec.action])
+                elseif spec.action then
+                    Config.RunAction(spec.action)
                     break
-                elseif spec.toggle and Toggles[spec.toggle] then
-                    Toggles[spec.toggle]:SetValue(not Toggles[spec.toggle].Value)
+                elseif spec.toggle then
+                    if not Config.Toggle(spec.toggle) then Config.ControlError("Keybind", "Control unavailable", spec.title) end
                     break
                 end
             end
@@ -47691,6 +47750,7 @@ do
     touchGroup:AddToggle("MB_Edit", { Text = "Move buttons", Default = false })
     touchGroup:AddSlider("MB_Transparency", { Text = "Button transparency", Default = 0.15, Min = 0, Max = 1, Rounding = 2 })
     touchGroup:AddLabel("Drag in Move mode; save positions with the shared config.", true)
+    touchGroup:AddLabel("Tap Done moving and close the menu to use the buttons again.", true)
     local screen = Instance.new("ScreenGui")
     screen.Name, screen.ResetOnSpawn, screen.IgnoreGuiInset = "AusterityTouchShortcuts", false, true
     screen.DisplayOrder, screen.ZIndexBehavior = 100, Enum.ZIndexBehavior.Sibling
@@ -47891,11 +47951,25 @@ do
         local spec = byTitle[O("MB_Feature")]
         if not (spec and Options.MB_Size) then return end
         syncingMobileSize = true
-        Options.MB_Size:SetValue(mobileSizes[spec.id] or 54)
+        Options.MB_Size:SetValue(mobileSizes[spec.id] or 54, true)
         syncingMobileSize = false
     end
     syncMobileSize()
     local drag
+    local doneMoving = Instance.new("TextButton")
+    doneMoving.Name, doneMoving.AnchorPoint = "DoneMovingButtons", Vector2.new(0.5, 0)
+    doneMoving.Position, doneMoving.Size = UDim2.new(0.5, 0, 0, 56), UDim2.fromOffset(150, 44)
+    doneMoving.Text = type(NeverLose.Lib.Translate) == "function" and NeverLose.Lib:Translate("Done moving") or "Done moving"
+    doneMoving.Font, doneMoving.TextSize, doneMoving.TextColor3 = Enum.Font.GothamMedium, 14, Color3.fromRGB(255, 255, 255)
+    doneMoving.BackgroundColor3, doneMoving.BackgroundTransparency = Color3.fromRGB(72, 60, 110), 0.1
+    doneMoving.BorderSizePixel, doneMoving.ZIndex, doneMoving.Visible = 0, 5, false
+    doneMoving.Parent = layer
+    local doneCorner = Instance.new("UICorner"); doneCorner.CornerRadius, doneCorner.Parent = UDim.new(0, 10), doneMoving
+    doneMoving.Activated:Connect(function()
+        if Unloaded or not T("MB_Edit") then return end
+        drag = nil
+        Toggles.MB_Edit:SetValue(false)
+    end)
     local function layoutButton(spec)
         local item, pos = buttons[spec.id], positions[spec.id]
         if not item or not pos then return end
@@ -47940,18 +48014,18 @@ do
             drag = { input = input, id = spec.id, start = input.Position, x = p.x, y = p.y }
         end)
         button.Activated:Connect(function()
-            if spec.hold or T("MB_Edit") or Library.Toggled then return end
-            if spec.action and Config.Actions and Config.Actions[spec.action] then
-                pcall(Config.Actions[spec.action])
-                 
-                local item = buttons[spec.id]
-                if item then
-                    item.flashUntil = os.clock() + 0.25
+            if Unloaded or spec.hold or not T("MB_Show") or not T("MB_" .. spec.id)
+                or T("MB_Edit") or Library.Toggled or UIS:GetFocusedTextBox() then return end
+            if spec.action then
+                if Config.RunAction(spec.action) then
+                    local item = buttons[spec.id]
+                    if item then item.flashUntil = os.clock() + 0.25 end
                 end
                 return
             end
-            local toggle = spec.toggle and Toggles[spec.toggle]
-            if toggle then toggle:SetValue(not toggle.Value) end
+            if spec.toggle and not Config.Toggle(spec.toggle) then
+                Config.ControlError("Mobile buttons", "Control unavailable", spec.title)
+            end
         end)
     end
     track(UIS.InputChanged:Connect(function(input)
@@ -47971,14 +48045,15 @@ do
         for _, spec in ipairs(actions) do if spec.id == drag.id then layoutButton(spec); break end end
     end))
     track(UIS.InputEnded:Connect(function(input)
-        if drag and input == drag.input then drag = nil end
+        if drag and (input == drag.input or (drag.input.UserInputType == Enum.UserInputType.MouseButton1
+            and input.UserInputType == Enum.UserInputType.MouseButton1)) then drag = nil end
         local held = Config.AimHold.touch
         if held and (input == held or (held.UserInputType == Enum.UserInputType.MouseButton1
             and input.UserInputType == Enum.UserInputType.MouseButton1)) then Config.AimHold.touch = nil end
         local name = inputName(input)
         if name and Config.AimHold.key == name then Config.AimHold.key = nil end
     end))
-    track(UIS.WindowFocusReleased:Connect(function() Config.AimHold.touch, Config.AimHold.key = nil, nil end))
+    track(UIS.WindowFocusReleased:Connect(function() drag = nil; Config.AimHold.touch, Config.AimHold.key = nil, nil end))
     touchGroup:AddButton({ Text = "Arrange visible buttons", Func = function()
         drag = nil
         local index = 0
@@ -48007,6 +48082,9 @@ do
         if Library.Toggled or UIS:GetFocusedTextBox() then Config.AimHold.touch, Config.AimHold.key = nil, nil end
         if not T("MB_Show") or not T("MB_AimHold") or T("MB_Edit") then Config.AimHold.touch = nil end
         local nowClk = os.clock()
+        doneMoving.Visible = T("MB_Edit")
+        local buttonTransparency = O("MB_Transparency") or 0.15
+        if T("MB_Edit") then buttonTransparency = math.min(buttonTransparency, 0.3) end
         for _, spec in ipairs(actions) do
             local item = buttons[spec.id]
             local toggle = spec.toggle and Toggles[spec.toggle] or nil
@@ -48014,7 +48092,7 @@ do
             local flashing = item.flashUntil and nowClk < item.flashUntil
             local on = (toggle and toggle.Value == true) or (spec.hold and Config.AimHoldActive()) or flashing
             item.button.Visible = T("MB_Show") and T("MB_" .. spec.id) and (not Library.Toggled or T("MB_Edit"))
-            item.button.BackgroundTransparency = O("MB_Transparency") or 0.15
+            item.button.BackgroundTransparency = buttonTransparency
             item.label.TextTransparency = item.button.BackgroundTransparency
             item.dot.BackgroundTransparency = item.button.BackgroundTransparency
             item.stroke.Transparency = item.button.BackgroundTransparency
@@ -52104,7 +52182,7 @@ local World = { Update = function() end, Hide = function() end, Debug = function
 
     vGen:AddToggle("VH_On", { Text = "Vehicle ESP", Default = false })
     vGen:AddButton({ Text = "Open / Close ESP Preview", Func = function()
-        if Toggles.ESP_Preview then Toggles.ESP_Preview:SetValue(not T("ESP_Preview")) end
+        if Toggles.ESP_Preview then Config.Toggle("ESP_Preview") end
     end })
     vGen:AddDropdown("VH_Show", { Text = "Show", Values = { "All", "Occupied", "Empty" }, Default = 1 })
     vGen:AddToggle("VH_HideMine", { Text = "Hide the vehicle I'm in", Default = true })
@@ -57254,7 +57332,7 @@ end)()
     local thCorner = Instance.new("UICorner"); thCorner.CornerRadius = UDim.new(0, 7); thCorner.Parent = tabHandle
     local thStroke = Instance.new("UIStroke"); thStroke.Color = BORDER; thStroke.Thickness = 1; thStroke.Parent = tabHandle
     tabHandle.Activated:Connect(function()
-        if Toggles.ESP_Preview then Toggles.ESP_Preview:SetValue(not T("ESP_Preview")) end
+        if Toggles.ESP_Preview then Config.Toggle("ESP_Preview") end
     end)
 
     local panelW = IS_MOBILE and 222 or 252
@@ -57463,7 +57541,7 @@ end)()
         local as = Instance.new("UIStroke"); as.Color = BORDER; as.Thickness = 1; as.Parent = ab
         ab.Parent = auraStrip
         ab.Activated:Connect(function()
-            if Toggles[sp.id] then Toggles[sp.id]:SetValue(not T(sp.id)) end
+            if Toggles[sp.id] then Config.Toggle(sp.id) end
         end)
         auraBtns[sp.id] = { btn = ab, stroke = as }
     end
