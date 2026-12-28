@@ -105,3 +105,13 @@ Programmatic Tool activation and target selection are unverified in the real gam
 ## Next steps
 
 Get the user's answer about the adjustable distance. Test the experimental activation in the current game on the phone and PC; obtain the actual handcuffs client implementation and, where available, server arrest handling or a capture of a normal manual arrest. Verify target selection, activation, real hold behavior and range against that evidence. Do not assert that a client-side slider changes server arrest range without confirmation.
+
+## Jobs, reward and bail; archive backup (2026-12-28)
+
+User asked to back up the supplied game files on GitHub and continue the wider feature/fix list. The original archive is in `game-files/readyall(2).zip` on `main`, commit `f13ced1a369c501c1798662ffc561b42a7dfac7e`. It contains 661 files, passed ZIP CRC verification and has SHA-256 `d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c`; the repository is public.
+
+Added `ACTIONS → Jobs and rewards`: manual and off-by-default automatic one-time free reward, job list from the running game's TeamHandler with a manual job request, and manual/automatic bail. Auto bail defaults off with limit zero, requires a positive amount limit, waits 30 seconds between requests and caps attempts at three per observed sentence. This is a client-side check of the displayed amount; the amount can change before the server processes a request. Notifications report server responses or observed state, not verified causality. Job change is blocked when the replicated wanted state is true or unavailable.
+
+Evidence is the archive's `PlayerGui/0024_Rewards.ModuleScript.lua`, `0061_Prison.ModuleScript.lua`, `0005_MainMenu.ModuleScript.lua`, `0003_Phone.ModuleScript.lua` and `ReplicatedStorage/0220_TeamHandler.ModuleScript.lua`. Exact current game build and server handling are unknown. Archive-derived names are grouped in one `binding` table next to the implementation. Other requested transport, shopping, ESP, sound and screenshot tasks remain subject to the feature matrix and live verification; no reliable overall completion percentage is established.
+
+Validation from `project`: `../luau-src/luau-compile --null -O0 austerity.lua` and `../luau-src/luau-compile --null -O1 austerity.lua` exited 0; `git diff --check` exited 0. A temporary Luau harness exited 0 and checked reward response and cooldown, bail limit/cooldown/attempts, job refresh, wanted filtering and observed change. No test in the actual game or on phone and PC; check actual runtime state, device UI and server responses next.

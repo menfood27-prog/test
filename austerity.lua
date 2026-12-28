@@ -19522,6 +19522,18 @@ Tracer appearance	Внешний вид трассеров
 Weapon appearance	Внешний вид оружия
 Item farming	Фарм предметов
 Object actions	Действия с объектами
+Jobs and rewards	Работа и награды
+One-time reward	Разовая награда
+Change job	Сменить профессию
+Bail	Залог
+Claim one-time reward	Получить разовую награду
+Auto claim one-time reward	Автополучение разовой награды
+Request bail now	Внести залог
+Maximum auto bail	Максимальный автозалог
+Auto bail	Автоматический залог
+Job	Профессия
+Refresh jobs	Обновить список профессий
+Request selected job	Выбрать профессию
 Keybind	Клавиши
 Home	Главная
 Objects	Объекты
@@ -45762,6 +45774,7 @@ local Tabs = (function()
     local actions = Window:AddGroup("ACTIONS", "navigation", {
         { Name = "Players", Icon = "users" }, { Name = "Step TP", Icon = "navigation" },
         { Name = "Item farming", Icon = "package" }, { Name = "Object actions", Icon = "box" },
+        { Name = "Jobs and rewards", Icon = "briefcase" },
     })
     local visualTools = Window:AddGroup("VISUAL TOOLS", "eye", {
         { Name = "Object ESP", Icon = "eye" }, { Name = "Bullet tracers", Icon = "crosshair" },
@@ -45774,6 +45787,7 @@ local Tabs = (function()
     return {
         Home=home, Settings=adaptExistingTab(utilities.Movement), Keybind=adaptExistingTab(utilities.Controls),
         StepTp=adaptExistingTab(actions["Step TP"]), Farm=adaptExistingTab(actions["Item farming"]), Objects=adaptExistingTab(actions["Object actions"]),
+        Economy=adaptExistingTab(actions["Jobs and rewards"]),
         Tp=adaptExistingTab(actions.Players), Esp=adaptExistingTab(SaladTabs.Visuals.ESP),
         World=adaptExistingTab(SaladTabs.Visuals.World), Visuals=adaptExistingTab(SaladVisualPage),
         Interface=adaptExistingTab(SaladTabs.Visuals.Interface), Extras=adaptExistingTab(utilities.Extras), Assist=adaptExistingTab(combat["Aim assist"]),
@@ -45795,6 +45809,155 @@ function Config.OpenFeatureSettings(flag, showAll)
     notify("Quick controls", "Settings are unavailable")
     return false
 end
+;(function()
+    -- readyall(2).zip SHA-256 d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c.
+    -- PlayerGui/0024_Rewards, 0061_Prison, 0005_MainMenu; ReplicatedStorage/0220_TeamHandler. Live build unknown.
+    local binding = { events="Events", stats="Stats", modules="Modules", handler="TeamHandler", reward="Rewards",
+        claim="ClaimFreeCash", reply="FreeCash", claimed="FreeCashClaimed", bail="Bail", prison="InPrison",
+        team="Team", wanted="Wanted", setTeam="SetTeam" }
+    local storage = svc("ReplicatedStorage")
+    local rewardGroup = Tabs.Economy:AddLeftGroupbox("One-time reward", "gift")
+    local jobGroup = Tabs.Economy:AddRightGroupbox("Change job", "briefcase")
+    local bailGroup = Tabs.Economy:AddLeftGroupbox("Bail", "shield")
+    local rewardBusy, jobBusy = false, false
+    local rewardNext, bailNext, bailSentence, bailAttempts = 0, 0, nil, 0
+    local jobNames = {}
+    local function stat(name, kind)
+        local parent = LP:FindFirstChild(binding.stats)
+        local item = parent and parent:FindFirstChild(name)
+        if not (item and item:IsA("ValueBase")) then return nil end
+        local ok, value = pcall(function() return item.Value end)
+        if not ok or type(value) ~= kind then return nil end
+        if kind == "number" and (value ~= value or math.abs(value) == math.huge) then return nil end
+        return value
+    end
+    local function remote(name)
+        local folder = storage:FindFirstChild(binding.events)
+        local item = folder and folder:FindFirstChild(name)
+        if item and item:IsA("RemoteEvent") then return item end
+    end
+    local function requestReward(automatic)
+        if Unloaded or rewardBusy or os.clock() < rewardNext then return end
+        local claimed, event = stat(binding.claimed, "number"), remote(binding.reward)
+        if claimed == nil or not event then
+            if not automatic then notify("Reward", "Reward state or event unavailable") end
+            return
+        end
+        if claimed ~= 0 then
+            if not automatic then notify("Reward", "Reward is already marked claimed") end
+            return
+        end
+        local age = event:GetAttribute("MinAccountDays")
+        if type(age) == "number" and LP.AccountAge < age then
+            rewardNext = os.clock() + 300
+            if not automatic then notify("Reward", "Account age requirement is not met") end
+            return
+        end
+        rewardBusy, rewardNext = true, os.clock() + 30
+        task.spawn(function()
+            local reply
+            local connection = event.OnClientEvent:Connect(function(kind, result)
+                if kind == binding.reply and type(result) == "string" and #result <= 128 then reply = result end
+            end)
+            local ok = pcall(function() event:FireServer(binding.claim) end)
+            if ok then
+                local start = os.clock()
+                while not Unloaded and not reply and os.clock() - start < 12 and stat(binding.claimed, "number") == 0 do task.wait(0.1) end
+            end
+            connection:Disconnect()
+            rewardBusy = false
+            if Unloaded then return end
+            if not ok then notify("Reward", "Could not send request")
+            elseif reply then
+                if reply == "NotInGroup" then rewardNext = os.clock() + 300 end
+                notify("Reward", "Server reported: " .. reply .. "; check your balance")
+            else
+                local current = stat(binding.claimed, "number")
+                notify("Reward", current and current ~= 0 and "Claimed state changed; check your balance" or "Request sent; result unconfirmed")
+            end
+        end)
+    end
+    rewardGroup:AddLabel("Uses the game's one-time reward request. Group and account requirements still apply.", true)
+    rewardGroup:AddButton({ Text="Claim one-time reward", Func=function() requestReward(false) end })
+    rewardGroup:AddToggle("EC_AutoReward", { Text="Auto claim one-time reward", Default=false })
+    local function requestBail(automatic)
+        if Unloaded or os.clock() < bailNext then return end
+        local prison, amount, event = stat(binding.prison, "number"), stat(binding.bail, "number"), remote(binding.bail)
+        local ok, now = pcall(function() return Workspace:GetServerTimeNow() end)
+        if not ok or type(now) ~= "number" or now ~= now or math.abs(now) == math.huge or not prison or not amount or not event then
+            if not automatic then notify("Bail", "Prison state, amount or event unavailable") end
+            return
+        end
+        if prison <= now or amount <= 0 then
+            if not automatic then notify("Bail", "No active bail available") end
+            return
+        end
+        if bailSentence ~= prison then bailSentence, bailAttempts = prison, 0 end
+        if automatic then
+            local limit = O("EC_BailLimit")
+            if type(limit) ~= "number" or limit <= 0 or amount > limit or bailAttempts >= 3 then return end
+        end
+        bailNext, bailAttempts = os.clock() + 30, bailAttempts + 1
+        local sent = pcall(function() event:FireServer() end)
+        notify("Bail", sent and ("Request sent for displayed amount " .. tostring(amount) .. "; result unconfirmed") or "Could not send request")
+    end
+    bailGroup:AddLabel("Bail may cost in-game money. The server may process a changed amount.", true)
+    bailGroup:AddButton({ Text="Request bail now", Func=function() requestBail(false) end })
+    bailGroup:AddSlider("EC_BailLimit", { Text="Maximum auto bail", Default=0, Min=0, Max=1000000, Rounding=0 })
+    bailGroup:AddToggle("EC_AutoBail", { Text="Auto bail", Default=false })
+    bailGroup:AddLabel("Auto bail requires a positive limit; at most three requests per observed sentence.", true)
+    local function refreshJobs()
+        task.spawn(function()
+            local modules = storage:FindFirstChild(binding.modules)
+            local module = modules and modules:FindFirstChild(binding.handler)
+            if not (module and module:IsA("ModuleScript")) then notify("Jobs", "Game job list unavailable"); return end
+            local ok, handler = pcall(require, module)
+            if Unloaded then return end
+            if not ok or type(handler) ~= "table" or type(handler.Teams) ~= "table" then notify("Jobs", "Game job list unavailable"); return end
+            local names, known = {}, {}
+            for name, info in pairs(handler.Teams) do
+                if type(name) == "string" and #name > 0 and #name <= 128 and type(info) == "table" and #names < 256 then
+                    names[#names + 1], known[name] = name, true
+                end
+            end
+            if #names == 0 then notify("Jobs", "Game job list is empty"); return end
+            table.sort(names)
+            jobNames = known
+            if Options.EC_Job then Options.EC_Job:SetValues(names) end
+            notify("Jobs", "Loaded " .. tostring(#names) .. " jobs from game")
+        end)
+    end
+    jobGroup:AddDropdown("EC_Job", { Text="Job", Values={ "Refresh jobs first" }, Default=1 })
+    jobGroup:AddButton({ Text="Refresh jobs", Func=refreshJobs })
+    jobGroup:AddButton({ Text="Request selected job", Func=function()
+        if jobBusy then return end
+        local selected, current, wanted = O("EC_Job"), stat(binding.team, "string"), stat(binding.wanted, "boolean")
+        local event = remote(binding.setTeam)
+        if type(selected) ~= "string" or not jobNames[selected] or current == nil or wanted == nil or not event then
+            notify("Jobs", "Refresh jobs and wait for player state"); return
+        end
+        if wanted then notify("Jobs", "Job change unavailable while wanted"); return end
+        if current == selected then notify("Jobs", "Selected job already active"); return end
+        jobBusy = true
+        local sent = pcall(function() event:FireServer(selected) end)
+        if not sent then jobBusy = false; notify("Jobs", "Could not send request"); return end
+        task.spawn(function()
+            local start = os.clock()
+            while not Unloaded and os.clock() - start < 6 and stat(binding.team, "string") ~= selected do task.wait(0.1) end
+            jobBusy = false
+            if not Unloaded then notify("Jobs", stat(binding.team, "string") == selected and "Selected job is now observed" or "Request sent; job change not observed") end
+        end)
+    end })
+    jobGroup:AddLabel("Job availability and access are decided by the game server.", true)
+    task.spawn(function()
+        while not Unloaded do
+            if T("EC_AutoReward") then requestReward(true) end
+            if T("EC_AutoBail") then requestBail(true) end
+            task.wait(2)
+        end
+    end)
+end)()
+
 Startup.show("Loading modules...", 74)
 ;(function()
     local roleGroup = Tabs.Tp:AddRightGroupbox("Job / Role modes", "shield")
