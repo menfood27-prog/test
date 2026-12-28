@@ -4328,7 +4328,7 @@ function visualsui:window(cfg)
 		Size = UDim2.new(1, -12, 1, -222),
 		BackgroundTransparency = 1,
 		BorderSizePixel = 0,
-		ScrollBarThickness = 0,
+		ScrollBarThickness = 3,
 		CanvasSize = UDim2.new(),
 		ZIndex = 7,
 	}, side)
@@ -20112,6 +20112,11 @@ Triggerbot (mouse / gamepad)	Триггербот (мышь / геймпад)
 Triggerbot	Триггербот
 Ragebot (camera + trigger)	Автобой (камера и триггер)
 Auto combat (camera and fire)	Автобой (камера и стрельба)
+Auto combat	Автобой
+Weapon tuning	Настройки оружия
+Object ESP	ESP объектов
+Character effects	Эффекты персонажа
+Camera and world	Камера и мир
 Triggerbot enabled	Включить триггербот
 Trigger targets	Цели триггербота
 Trigger body part	Часть тела для триггербота
@@ -20251,6 +20256,8 @@ Hold a weapon/item in your hands and press Save to keep it protected.	Возьм
 Quick Controls (Most Used)	Быстрые настройки
 Open Triggerbot settings	Открыть настройки триггербота
 Open Auto Combat settings	Открыть настройки автобоя
+Open Aim Assist settings	Открыть настройки помощи при прицеливании
+Open Weapon tuning	Открыть настройки оружия
 Triggerbot diagnostics	Диагностика триггербота
 Aim / trigger hold	Удержание прицела / триггера
 Input mode	Режим ввода
@@ -24050,7 +24057,8 @@ Sections.Circles = Visuals.Effects:AddSection({ Name = "Jump / Land", Position =
 Sections.Extras = Visuals.Effects:AddSection({ Name = "Extras", Position = "left" });
 Sections.KillFx = Visuals.Effects:AddSection({ Name = "Kill Effects", Position = "right" });
 Sections.BulletTracer = MM2 and MM2.General:AddSection({ Name = "Bullet Tracers", Position = "right" }) or nil;
-Sections.WorldMisc = Visuals.Effects:AddSection({ Name = "Sounds", Position = "right" });
+Sections.SoundsPage = Window:AddTab({ Name = "Sounds", Icon = "volume-2" });
+Sections.WorldMisc = Sections.SoundsPage:AddSection({ Name = "Sounds", Position = "right" });
 Sections.Aura = Visuals.Auras:AddSection({ Name = "Aura", Position = "right" });
 Sections.Trail = Visuals.Trails:AddSection({ Name = "Trail", Position = "right" });
 Sections.Cosmetics = Visuals.Cosmetics:AddSection({ Name = "Cosmetics", Position = "right" });
@@ -45568,8 +45576,23 @@ local Tabs = {
     Tp=createTab("Players","users"), Esp=adaptExistingTab(SaladTabs.Visuals.ESP),
     World=adaptExistingTab(SaladTabs.Visuals.World), Visuals=adaptExistingTab(SaladVisualPage),
     Interface=adaptExistingTab(SaladTabs.Visuals.Interface), Extras=createTab("Extras","zap"), Assist=createTab("Aim assist","target"),
-    Aim=createTab("Silent aim","crosshair"), Ui=createTab("Interface","palette"),
+    Aim=createTab("Silent aim","crosshair"), Trigger=createTab("Triggerbot","target"), Rage=createTab("Auto combat","crosshair"),
+    Weapon=createTab("Weapon tuning","crosshair"), ObjectEsp=createTab("Object ESP","eye"), Tracers=createTab("Bullet tracers","crosshair"),
+    CharacterFx=createTab("Character effects","sparkles"), CameraFx=createTab("Camera and world","camera"), Ui=createTab("Interface","palette"),
 }
+function Config.OpenFeatureSettings(flag, showAll)
+    for _, item in pairs(NeverLose.SearchIndex) do
+        if item.flag == flag and item.kind == "toggle" and type(item.open) == "function" then
+            local section = type(item.path) == "string" and item.path:match("([^/]+)$") or nil
+            section = section and section:match("^%s*(.-)%s*$") or item.term
+            local ok = pcall(item.open, showAll and "" or section)
+            if not ok then notify("Quick controls", "Could not open settings") end
+            return ok
+        end
+    end
+    notify("Quick controls", "Settings are unavailable")
+    return false
+end
 Startup.show("Loading modules...", 74)
 ;(function()
     local roleGroup = Tabs.Tp:AddRightGroupbox("Job / Role modes", "shield")
@@ -48607,8 +48630,8 @@ espItem:AddSlider("ESP_WeaponSize", { Text = "Model / Icon size", Default = 44, 
 espItem:AddToggle("ESP_WeaponBox", { Text = "Item frame box", Default = true })
 espItem:AddToggle("ESP_WeaponCar", { Text = "Show car model for keys", Default = true })
 espItem:AddLabel("Auto-scales with distance & hides 3D models in dense crowds.", true)
-local espBullets = Tabs.Esp:AddLeftGroupbox("Bullet tracers", "crosshair", true)
-local espGround = Tabs.Esp:AddRightGroupbox("Ground items", "package")
+local espBullets = Tabs.Tracers:AddLeftGroupbox("Bullet tracers", "crosshair", true)
+local espGround = Tabs.ObjectEsp:AddRightGroupbox("Ground items", "package")
 espBullets:AddToggle("BT_On", { Text = "Bullet tracers", Default = false })
 espBullets:AddToggle("BT_Own", { Text = "My shots", Default = true })
     :AddColorPicker("BT_ColOwn", { Default = Color3.fromRGB(80, 200, 255), Title = "My tracer color" })
@@ -50437,7 +50460,7 @@ end
 
  
 ;(function()
-    local group = Tabs.Extras:AddLeftGroupbox("Client weapon tuning", "crosshair")
+    local group = Tabs.Weapon:AddLeftGroupbox("Client weapon tuning", "crosshair")
     group:AddToggle("WPN_NoSpread", { Text = "No spread (client)", Default = false })
     group:AddToggle("WPN_NoRecoil", { Text = "No recoil (client)", Default = false })
     group:AddToggle("WPN_FireRate", { Text = "Adjust fire rate (client)", Default = false })
@@ -50563,13 +50586,16 @@ end
 end)()
 
 ;(function()
-    local rage = Tabs.Assist:AddLeftGroupbox("Ragebot (camera + trigger)", "crosshair")
+    local rage = Tabs.Rage:AddLeftGroupbox("Ragebot (camera + trigger)", "crosshair")
     rage:AddToggle("RB_On", { Text = "Auto combat (camera and fire)", Default = false })
     rage:AddLabel("Uses Aim Assist target, FOV, visibility, team, activation and movement settings.", true)
     rage:AddLabel("Uses Triggerbot distance, reaction, interval and chance to shoot. The ray must reach the selected part.", true)
-    rage:AddLabel("Disable Silent Aim while using this mode. Auto reload is configured in Extras / Client weapon tuning.", true)
+    rage:AddLabel("Disable Silent Aim while using this mode. Auto reload is configured in Weapon tuning.", true)
     rage:AddLabel("A client attempt is not proof of a hit or server acceptance.", true)
-    local group = Tabs.Assist:AddRightGroupbox("Triggerbot", "target")
+    rage:AddButton({ Text = "Open Aim Assist settings", Func = function() Config.OpenFeatureSettings("AA_On", true) end })
+    rage:AddButton({ Text = "Open Triggerbot settings", Func = function() Config.OpenFeatureSettings("TB_On") end })
+    rage:AddButton({ Text = "Open Weapon tuning", Func = function() Config.OpenFeatureSettings("WPN_AutoReload") end })
+    local group = Tabs.Trigger:AddRightGroupbox("Triggerbot", "target")
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs", "Custom" }, Default = 1 })
@@ -50589,6 +50615,7 @@ end)()
     group:AddLabel("Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.", true)
     group:AddLabel("If no focus API is available, interact with the game once after focusing it.", true)
     group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
+    group:AddButton({ Text = "Open Weapon tuning", Func = function() Config.OpenFeatureSettings("WPN_AutoReload") end })
 
     local collections = svc("CollectionService")
     local params = RaycastParams.new()
@@ -51055,12 +51082,12 @@ end
  
 local World = { Update = function() end, Hide = function() end, Debug = function() end, Destroy = function() end }
 ;(function()
-    local vGen = Tabs.Esp:AddLeftGroupbox("Vehicle ESP", "car")
-    local vTxt = Tabs.Esp:AddLeftGroupbox("Vehicle text", "type", true)
-    local vCham = Tabs.Esp:AddLeftGroupbox("Vehicle chams", "sparkles", true)
-    local pGen = Tabs.Esp:AddRightGroupbox("Money printer ESP", "printer")
-    local pTxt = Tabs.Esp:AddRightGroupbox("Printer text", "type", true)
-    local pCham = Tabs.Esp:AddRightGroupbox("Printer chams", "sparkles", true)
+    local vGen = Tabs.ObjectEsp:AddLeftGroupbox("Vehicle ESP", "car")
+    local vTxt = Tabs.ObjectEsp:AddLeftGroupbox("Vehicle text", "type", true)
+    local vCham = Tabs.ObjectEsp:AddLeftGroupbox("Vehicle chams", "sparkles", true)
+    local pGen = Tabs.ObjectEsp:AddRightGroupbox("Money printer ESP", "printer")
+    local pTxt = Tabs.ObjectEsp:AddRightGroupbox("Printer text", "type", true)
+    local pCham = Tabs.ObjectEsp:AddRightGroupbox("Printer chams", "sparkles", true)
 
     vGen:AddToggle("VH_On", { Text = "Vehicle ESP", Default = false })
     vGen:AddButton({ Text = "Open / Close ESP Preview", Func = function()
@@ -53609,21 +53636,8 @@ end)()
         pcall(function() gQuick.tab:Resize() end)
     end
     gQuick:AddToggle("HM_ArrayList", { Text = "Show Active Modules HUD (top-right)", Default = false })
-    local function openQuickSettings(flag)
-        for _, item in pairs(NeverLose.SearchIndex) do
-            if item.flag == flag and item.kind == "toggle" and type(item.open) == "function" then
-                local section = type(item.path) == "string" and item.path:match("([^/]+)$") or nil
-                section = section and section:match("^%s*(.-)%s*$") or item.term
-                local ok = pcall(item.open, section)
-                if not ok then notify("Quick controls", "Could not open settings") end
-                return ok
-            end
-        end
-        notify("Quick controls", "Settings are unavailable")
-        return false
-    end
-    gQuick:AddButton({ Text = "Open Triggerbot settings", Func = function() openQuickSettings("TB_On") end })
-    gQuick:AddButton({ Text = "Open Auto Combat settings", Func = function() openQuickSettings("RB_On") end })
+    gQuick:AddButton({ Text = "Open Triggerbot settings", Func = function() Config.OpenFeatureSettings("TB_On") end })
+    gQuick:AddButton({ Text = "Open Auto Combat settings", Func = function() Config.OpenFeatureSettings("RB_On") end })
     gQuick:AddButton({ Text = "Instant Respawn", Func = function() if Config.Actions.Respawn then Config.Actions.Respawn() end end })
     gQuick:AddButton({ Text = "Panic / Legit Mode", Func = function() if Config.Actions.Panic then Config.Actions.Panic() end end })
 
@@ -54263,7 +54277,7 @@ end)()
 
  
 ;(function()
-    local gStudio = Tabs.Visuals:AddRightGroupbox("3D Visuals Studio (Tap & Spin)", "sparkles")
+    local gStudio = Tabs.CharacterFx:AddRightGroupbox("3D Visuals Studio (Tap & Spin)", "sparkles")
     gStudio:AddLabel("Drag 3D avatar to rotate. Tap badges directly on your character to toggle FX live!", true)
     local container = gStudio.tab and gStudio.tab.Container
     if not container then return end
@@ -54505,8 +54519,8 @@ end)()
  
 ;(function()
     local Lighting = svc("Lighting")
-    local gWorld = Tabs.Visuals:AddLeftGroupbox("World Shaders (Animated)", "sun")
-    local gSky = Tabs.Visuals:AddLeftGroupbox("Sky & Atmosphere (Animated)", "cloud-sun")
+    local gWorld = Tabs.World:AddLeftGroupbox("World Shaders (Animated)", "sun")
+    local gSky = Tabs.World:AddLeftGroupbox("Sky & Atmosphere (Animated)", "cloud-sun")
 
     local fxCC, fxBloom, fxRays, fxSky = nil, nil, nil, nil
     local origSkies = {}
@@ -54873,7 +54887,7 @@ end)()
 
  
 ;(function()
-    local gWea = Tabs.Visuals:AddLeftGroupbox("Weather FX (Animated)", "cloud-rain")
+    local gWea = Tabs.World:AddLeftGroupbox("Weather FX (Animated)", "cloud-rain")
 
     local WEATHER_ORDER = { "Snow", "Rain", "Blossom (Sakura)", "Fireflies", "Embers", "Ash", "Stars", "Matrix" }
     local WEATHER_DEFS = {
@@ -54992,9 +55006,9 @@ end)()
 
  
 ;(function()
-    local gAura = Tabs.Visuals:AddRightGroupbox("Body Auras (Animated)", "sparkles")
-    local gTrail = Tabs.Visuals:AddRightGroupbox("Walk Trails (Animated)", "wind")
-    local gBody = Tabs.Visuals:AddRightGroupbox("Hat, Ring & Self Chams", "shield")
+    local gAura = Tabs.CharacterFx:AddRightGroupbox("Body Auras (Animated)", "sparkles")
+    local gTrail = Tabs.CharacterFx:AddRightGroupbox("Walk Trails (Animated)", "wind")
+    local gBody = Tabs.CharacterFx:AddRightGroupbox("Hat, Ring & Self Chams", "shield")
 
     local AURA_ORDER = { "Sparkles", "Flames", "Sakura", "Frost", "Void", "Rainbow" }
     local AURA_COLS = {
@@ -55423,7 +55437,7 @@ end)()
 
  
 ;(function()
-    local gCam = Tabs.Visuals:AddRightGroupbox("Camera, Weapon Skin & X-Ray", "camera")
+    local gCam = Tabs.CameraFx:AddRightGroupbox("Camera, Weapon Skin & X-Ray", "camera")
     local WMAT_ORDER = { "ForceField", "Neon", "Glass", "Metal", "SmoothPlastic" }
 
     local wMatCards, wMatAnims = {}, {}

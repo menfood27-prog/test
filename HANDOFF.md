@@ -1,5 +1,13 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: separate tabs
+
+Starting from `ba4df9200e11afc92f3592221391538f11e11f3f`, the user requested separate Triggerbot and other clearer tabs for PC and mobile. The existing controls were moved without creating duplicate toggle/slider/dropdown flags: `Triggerbot`, `Auto combat`, `Weapon tuning`, `Object ESP`, `Bullet tracers`, `Character effects`, `Camera and world`, and `Sounds`. Ground items, vehicle and printer ESP are in `Object ESP`; world shaders, sky and weather are in `VISUALS → World`. Player ESP remains together with the existing linked player-ESP section. The tab sidebar remains a scrolling frame and its scrollbar is now visible.
+
+Auto combat includes links to the existing Aim Assist, Triggerbot and weapon settings; Home shortcuts use the same search-index navigation. `FEATURE_MATRIX.md` records the new paths and the limitations. Configuration flag names and types were compared with the base revision. This does not verify control rendering, input, or gameplay on either device. Not all requested screenshot functionality or previous fixes are complete; Force Hit, Manipulation, Hitscan and Wallbang have no confirmed implementations, and Anti-Aim changes local rotation only.
+
+Validation: `../.luau-build/luau-compile --null -O0 austerity.lua` and `../.luau-build/luau-compile --null -O1 austerity.lua` both exited 0; `git diff --check` exited 0. Static comparison found the same 411 integrated control definitions and 253 native flag declarations as the base revision; 13 relocated group locations and the scrolling sidebar were checked. A temporary Luau mock passed five cross-tab navigation scenarios. The real UI and game were not tested.
+
 ## Latest work: Triggerbot discovery and screenshot audit
 
 Starting from `416644bcc92561ca34ee397e590407fdab039a4f`, the Home quick controls gained buttons to open the existing Triggerbot and Auto Combat sections. These use the existing search index and do not create duplicate combat systems. References to the old Keybind tab in relevant instructions were corrected to `Controls / Mobile buttons`, with Russian labels for the relevant controls.
