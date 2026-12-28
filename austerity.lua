@@ -20332,6 +20332,17 @@ Selected player is chosen in the Players tab; team checks still apply.	Игро�
 On touch, choose Always or Hold shortcut; add the hold button in Controls / Mobile buttons.	На телефоне выбери Always или Hold shortcut; кнопку удержания добавь в «Управление / Кнопки телефона».
 Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Controls / Mobile buttons.	Нужно взять оружие и открыть игровое окно. На телефоне выбери Always или Hold shortcut; кнопку добавь в «Управление / Кнопки телефона».
 Quick Feature Search	Быстрый поиск функций
+Tap a result to open its settings. Use Quick Controls to switch functions on or off.	Нажми на результат, чтобы открыть его настройки. Для включения и выключения используй быстрые кнопки.
+Search any feature (fly, esp, heal...)	Поиск функции (полёт, ESP, лечение...)
+No matches; try a shorter or different search.	Ничего не найдено. Попробуй другое или более короткое название.
+Showing first 60 results; narrow the search.	Показаны первые 60 результатов; уточни поиск.
+toggle	переключатель
+slider	ползунок
+choice	выбор
+color	цвет
+key	клавиша
+input	поле ввода
+button	кнопка
 Quick target by avatar:	Быстрый выбор цели по аватару:
 Select a feature, press Bind, then press a key or mouse button. Escape cancels. Close the menu to use binds.	Выберите функцию, нажмите привязку и нужную клавишу. Escape отменяет выбор.
 Aim activation	Активация прицеливания
@@ -53959,6 +53970,22 @@ end)()
     }
     local searchRows = {}
     local searchBox = nil
+    local function searchTranslate(value)
+        value = tostring(value or "")
+        if type(NeverLose.Lib.Translate) == "function" then
+            local ok, translated = pcall(NeverLose.Lib.Translate, NeverLose.Lib, value)
+            if ok and type(translated) == "string" then return translated end
+        end
+        return value
+    end
+    local function translatedSearchPath(path)
+        local parts = {}
+        for part in tostring(path or ""):gmatch("[^/]+") do
+            part = part:match("^%s*(.-)%s*$") or ""
+            parts[#parts + 1] = searchTranslate(part)
+        end
+        return table.concat(parts, " / ")
+    end
     local function searchFold(value)
         value = tostring(value or "")
         if type(NeverLose.Lib.LocaleLower) == "function" then
@@ -53968,35 +53995,42 @@ end)()
         return string.lower(value)
     end
     local function searchMatch(item, query)
-        local translated = item.name
-        if type(NeverLose.Lib.Translate) == "function" then
-            local ok, value = pcall(NeverLose.Lib.Translate, NeverLose.Lib, item.name)
-            if ok and type(value) == "string" then translated = value end
-        end
-        local haystack = searchFold(table.concat({ item.name or "", translated or "", item.path or "", item.flag or "" }, " "))
+        local haystack = searchFold(table.concat({ item.name or "", searchTranslate(item.name), item.path or "",
+            translatedSearchPath(item.path), item.flag or "" }, " "))
         for word in query:gmatch("%S+") do
             if not haystack:find(word, 1, true) then return false end
         end
         return true
     end
     if gSearch.tab and gSearch.tab.Container then
+        gSearch:AddLabel("Tap a result to open its settings. Use Quick Controls to switch functions on or off.", true)
         local wrap = Instance.new("Frame")
         wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 255 or 340)
         wrap.BackgroundTransparency = 1
         wrap.Parent = gSearch.tab.Container
 
         local sb = Instance.new("TextBox")
-        sb.Size, sb.Position = UDim2.new(1, 0, 0, 26), UDim2.fromOffset(0, 0)
+        local searchHeight = IS_MOBILE and 40 or 28
+        local clearWidth = IS_MOBILE and 40 or 34
+        sb.Size, sb.Position = UDim2.new(1, -clearWidth - 4, 0, searchHeight), UDim2.fromOffset(0, 0)
         sb.BackgroundColor3, sb.BorderSizePixel = SURF, 0
         sb.Font, sb.TextSize, sb.TextXAlignment = Enum.Font.Code, 11, Enum.TextXAlignment.Left
         sb.TextColor3, sb.PlaceholderColor3 = WHITE, MUTED
-        sb.ClearTextOnFocus, sb.Text, sb.PlaceholderText = false, "", "  Search any feature (fly, esp, heal...)"
+        sb.ClearTextOnFocus, sb.Text, sb.PlaceholderText = false, "", "Search any feature (fly, esp, heal...)"
         local ss = Instance.new("UIStroke"); ss.Color = BORDER; ss.Thickness = 1; ss.Parent = sb
         sb.Parent = wrap
         searchBox = sb
 
+        local clear = Instance.new("TextButton")
+        clear.Name, clear.Text = "ClearSearch", "×"
+        clear.AnchorPoint, clear.Position, clear.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.fromOffset(clearWidth, searchHeight)
+        clear.BackgroundColor3, clear.BorderSizePixel, clear.TextColor3 = SURF, 0, WHITE
+        clear.Font, clear.TextSize = Enum.Font.GothamMedium, 20
+        clear.Parent = wrap
+        clear.Activated:Connect(function() sb.Text = "" end)
+
         local sf = Instance.new("ScrollingFrame")
-        sf.Position, sf.Size = UDim2.fromOffset(0, 30), UDim2.new(1, 0, 1, -30)
+        sf.Position, sf.Size = UDim2.fromOffset(0, searchHeight + 4), UDim2.new(1, 0, 1, -searchHeight - 4)
         sf.BackgroundTransparency, sf.BorderSizePixel = 1, 0
         sf.ScrollBarThickness, sf.CanvasSize, sf.AutomaticCanvasSize = 3, UDim2.new(), Enum.AutomaticSize.Y
         sf.Parent = wrap
@@ -54004,7 +54038,7 @@ end)()
 
         for i, item in ipairs(searchCatalog) do
             local b = Instance.new("TextButton")
-            b.LayoutOrder, b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = i, UDim2.new(1, -6, 0, 28), "", SURF, 0, false
+            b.LayoutOrder, b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 28), "", SURF, 0, false
             local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
             local bs = Instance.new("UIStroke"); bs.Color = BORDER; bs.Thickness = 1; bs.Parent = b
             local lbl = Instance.new("TextLabel")
@@ -54022,8 +54056,7 @@ end)()
             stateLbl.Parent = b
 
             b.Activated:Connect(function()
-                local tg = Toggles[item.id]
-                if tg and tg.SetValue then tg:SetValue(not tg.Value) end
+                Config.OpenFeatureSettings(item.id)
             end)
             b.Parent = sf
             searchRows[i] = { item = item, btn = b, stroke = bs, st = stateLbl }
@@ -54032,6 +54065,7 @@ end)()
         local matches, searchGeneration = {}, 0
         local function refreshSearch()
             local q = searchFold(sb.Text):gsub("^%s+", ""):gsub("%s+$", "")
+            sf.CanvasPosition = Vector2.new(0, 0)
             for _, r in ipairs(searchRows) do r.btn.Visible = q == "" end
             for _, item in ipairs(matches) do item:Destroy() end
             table.clear(matches)
@@ -54048,26 +54082,24 @@ end)()
                 local empty = Instance.new("TextLabel")
                 empty.LayoutOrder, empty.Size, empty.BackgroundTransparency = 1, UDim2.new(1, -6, 0, 32), 1
                 empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, 11, MUTED
-                empty.Text = "No matches; try a shorter or different search."
+                empty.Text = searchTranslate("No matches; try a shorter or different search.")
                 empty.Parent = sf
                 matches[#matches + 1] = empty
             end
             for i = 1, math.min(#found, 60) do
                 local item = found[i]
                 local button = Instance.new("TextButton")
-                button.LayoutOrder, button.Size, button.Text = i, UDim2.new(1, -6, 0, 42), ""
+                button.LayoutOrder, button.Size, button.Text = i, UDim2.new(1, -6, 0, IS_MOBILE and 46 or 42), ""
                 button.BackgroundColor3, button.BorderSizePixel, button.AutoButtonColor = SURF, 0, true
                 local label = Instance.new("TextLabel")
                 label.BackgroundTransparency, label.Position, label.Size = 1, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 18)
                 label.Font, label.TextSize, label.TextColor3, label.TextXAlignment = Enum.Font.GothamMedium, 11, WHITE, Enum.TextXAlignment.Left
-                local shown = item.name
-                local okTranslation, translated = pcall(NeverLose.Lib.Translate, NeverLose.Lib, item.name)
-                if okTranslation and type(translated) == "string" then shown = translated end
-                label.TextTruncate, label.Text, label.Parent = Enum.TextTruncate.AtEnd, shown .. " (" .. item.kind .. ")", button
+                local shown = searchTranslate(item.name)
+                label.TextTruncate, label.Text, label.Parent = Enum.TextTruncate.AtEnd, shown .. " (" .. searchTranslate(item.kind) .. ")", button
                 local path = Instance.new("TextLabel")
                 path.BackgroundTransparency, path.Position, path.Size = 1, UDim2.fromOffset(8, 21), UDim2.new(1, -16, 0, 16)
                 path.Font, path.TextSize, path.TextColor3, path.TextXAlignment = Enum.Font.Code, 9, MUTED, Enum.TextXAlignment.Left
-                path.TextTruncate, path.Text, path.Parent = Enum.TextTruncate.AtEnd, item.path, button
+                path.TextTruncate, path.Text, path.Parent = Enum.TextTruncate.AtEnd, translatedSearchPath(item.path), button
                 button.Activated:Connect(function() pcall(item.open, item.term) end)
                 button.Parent = sf
                 matches[#matches + 1] = button
@@ -54076,7 +54108,7 @@ end)()
                 local more = Instance.new("TextLabel")
                 more.LayoutOrder, more.Size, more.BackgroundTransparency = 61, UDim2.new(1, -6, 0, 25), 1
                 more.Font, more.TextSize, more.TextColor3 = Enum.Font.GothamMedium, 10, MUTED
-                more.Text = "Showing first 60 results; narrow the search."
+                more.Text = searchTranslate("Showing first 60 results; narrow the search.")
                 more.Parent = sf
                 matches[#matches + 1] = more
             end

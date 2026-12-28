@@ -1,5 +1,11 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: feature search navigation
+
+Starting from `f184215b3b3f7c7af0e6a2fdc2096363c682cf6a`, the user requested continuation. On Home → Quick Feature Search, the initial curated results now open the existing feature's settings instead of toggling it; the separate Quick Controls still toggle functions. The search matches translated path components as well as original names, translated names, paths and flags; indexed results show translated paths and kinds. A clear button, a larger phone search field, an explanatory label and translated search messages were added. Changing search resets the result list position. Controls and localization remain dependent on the existing UI implementation, and were not tested in Roblox on either device.
+
+Validation from `project`: `../luau-src/luau-compile --null -O0 austerity.lua` and `../luau-src/luau-compile --null -O1 austerity.lua` each exited 0; `git diff --check` exited 0. Temporary Luau mocks passed 9 search translation/matching scenarios and 5 settings-navigation scenarios; a static check found distinct toggle declarations for all 52 curated entries. The Luau compiler was built with `make config=release -j4 luau-compile luau` from official Luau commit `658989e5a686c2983fc47bbf28c20a4733aef232`. Roblox UI layout, input and gameplay were not tested. No overall completion percentage is established. Next verify actual search navigation and layout on phone and PC, then continue the remaining feature and bug audit in `FEATURE_MATRIX.md`.
+
 ## Latest work: Triggerbot filters and control profiles
 
 Starting from `84e867fd07aa9e25d1ef4a8b06af1948121381ee`, the user requested a Triggerbot whitelist and job filters, separate saving and loading of button and keyboard profiles through the existing config page, and further work on the broader screenshot list. The user clarified that item previews work; they were not modified in this work.
