@@ -16671,6 +16671,15 @@ function NeverLose:CreateWindow(cfg)
 		});
 
 		configCard = { refresh = function() end };
+		function configCard:AddSection(name, side)
+			local label = tostring(name or "Control profiles");
+			return wrapSection(tab:section({ name = label, side = laneFor(side) }),
+				"Settings / Configs / " .. label, function(term)
+					local root = settings();
+					if not root.open then root:setopen(true) end;
+					tab:select(); tab:search(term);
+				end);
+		end;
 		return configCard;
 	end;
 
@@ -20258,6 +20267,55 @@ Open Triggerbot settings	Открыть настройки триггербот�
 Open Auto Combat settings	Открыть настройки автобоя
 Open Aim Assist settings	Открыть настройки помощи при прицеливании
 Open Weapon tuning	Открыть настройки оружия
+Control profiles	Профили управления
+Control profile name	Имя профиля управления
+Profile name	Имя профиля
+Save or load buttons and keybinds separately. These files do not change other settings.	Сохраняйте и загружайте кнопки и клавиши отдельно; остальные настройки не изменятся.
+Save button profile	Сохранить профиль кнопок
+Load button profile	Загрузить профиль кнопок
+Save keybind profile	Сохранить профиль клавиш
+Load keybind profile	Загрузить профиль клавиш
+Buttons	Кнопки
+Keybinds	Клавиши
+OK	Готово
+Error	Ошибка
+Invalid profile name	Недопустимое имя профиля
+File access unavailable	Исполнитель не предоставляет доступ к файлам
+Invalid current settings	Текущие настройки не прошли проверку
+Could not encode profile	Не удалось подготовить профиль
+Could not write profile	Не удалось записать профиль
+Saved file could not be verified	Не удалось проверить сохранённый файл
+Profile unavailable or too large	Профиль недоступен или слишком большой
+Invalid profile	Профиль повреждён или имеет неверный тип
+Could not back up current settings	Не удалось сохранить копию текущих настроек
+Load failed; previous settings restored	Не удалось загрузить; прежние настройки восстановлены
+Load failed; restore failed	Не удалось загрузить и восстановить прежние настройки
+Use shared job / role filter	Использовать общий фильтр профессий
+Job selection	Фильтр профессий
+All jobs	Все профессии
+Only selected jobs	Только выбранные профессии
+Exclude selected jobs	Исключить выбранные профессии
+Selected jobs	Выбранные профессии
+Only selected jobs requires at least one selection. Team, whitelist and enabled role filters still apply.	Для режима «Только выбранные профессии» выбери хотя бы одну. Проверка команды, белый список и включённый ролевой фильтр продолжают действовать.
+Whitelist is shared with Silent Aim and Aim Assist. Listed players are never targeted by Triggerbot.	Белый список общий с Silent Aim и Aim Assist. Триггербот не выбирает добавленных игроков.
+Refresh jobs from game	Обновить профессии из игры
+Open job / role settings	Открыть настройки профессий
+Job names start from the supplied game dump; refresh adds jobs from the current game. Unknown jobs are blocked when a filter is active.	Начальный список взят из файлов игры; обновление добавляет актуальные профессии. Неизвестные профессии блокируются при включённом фильтре.
+Civilian	Гражданский
+Police	Полиция
+Mi5	МИ-5
+Military	Военный
+Paramedic	Медик
+Arms Dealer	Продавец оружия
+Heavy Arms Dealer	Продавец тяжёлого оружия
+Car Dealer	Продавец машин
+Luxury Car Dealer	Продавец дорогих машин
+Crook	Преступник
+Prime Minister	Премьер-министр
+Guard	Охранник
+Highway Maintenance	Дорожный рабочий
+Bus Driver	Водитель автобуса
+Taxi Driver	Таксист
 Triggerbot diagnostics	Диагностика триггербота
 Aim / trigger hold	Удержание прицела / триггера
 Input mode	Режим ввода
@@ -45220,10 +45278,10 @@ function Config.ActiveRoleMode()
     local mode = O("RL_Mode") or "Off (All targets)"
     if mode ~= "Auto (my job)" then return mode end
     local myTeam = Config.GetPlayerStats(LP)
-    if Config.LawTeams[myTeam] then return "Police / Law (Wanted & Crooks)"
+    if myTeam == "Guard" then return "Bodyguard (Protect PM)"
+    elseif Config.LawTeams[myTeam] then return "Police / Law (Wanted & Crooks)"
     elseif myTeam == "Crook" then return "Crook / Raider (Law & Threats)"
     elseif myTeam == "Paramedic" then return "Medic / Support (Low HP)"
-    elseif myTeam == "Guard" then return "Bodyguard (Protect PM)"
     end
     return "Off (All targets)"
 end
@@ -45614,7 +45672,7 @@ Startup.show("Loading modules...", 74)
     roleGroup:AddToggle("RL_LawArmed", { Text = "Police: also target armed players", Default = true })
     roleGroup:AddToggle("RL_CrookArmed", { Text = "Crook: also target armed civilians", Default = false })
     roleGroup:AddToggle("RL_EspColors", { Text = "Role-based ESP colors", Default = true })
-    roleGroup:AddLabel("Auto adapts Silent Aim, Aim Assist & ESP to your current job.", true)
+    roleGroup:AddLabel("Auto adapts Silent Aim and Aim Assist to your job. Triggerbot can use this filter when enabled.", true)
 end)()
  
 do
@@ -46680,8 +46738,8 @@ do
         { id = "WorldShift", label = "Color", title = "Custom color shift", category = "visual", toggle = "VW_ColorShiftOn" },
         { id = "WorldBrightness", label = "Light", title = "Override world brightness", category = "visual", toggle = "VW_BrightnessOn" },
     }
-    local names, byTitle = {}, {}
-    for _, spec in ipairs(actions) do table.insert(names, spec.title); byTitle[spec.title] = spec end
+    local names, byTitle, byId = {}, {}, {}
+    for _, spec in ipairs(actions) do table.insert(names, spec.title); byTitle[spec.title] = spec; byId[spec.id] = spec end
     local bindGroup = Tabs.Keybind:AddLeftGroupbox("Keyboard", "keyboard")
     bindGroup:AddToggle("KB_On", { Text = "Enable custom keybinds", Default = true })
     bindGroup:AddLabel("Select a feature, press Bind, then press a key or mouse button. Escape cancels. Close the menu to use binds.", true)
@@ -46714,6 +46772,34 @@ do
             return true
         end
     end
+    local function getBindingSnapshot()
+        local bindings = {}
+        for _, spec in ipairs(actions) do bindings[spec.id] = Options["KB_" .. spec.id].Value end
+        return { version = 1, bindings = bindings }
+    end
+    local function validBindingSnapshot(data)
+        if type(data) ~= "table" or data.version ~= 1 or type(data.bindings) ~= "table" then return false end
+        local seen, count = {}, 0
+        for id, value in pairs(data.bindings) do
+            count += 1
+            if count > 256 or type(id) ~= "string" or #id > 128 or type(value) ~= "string" or #value > 128 then return false end
+            if byId[id] then
+                if not validBind(value) or (value ~= "None" and seen[value]) then return false end
+                if value ~= "None" then seen[value] = true end
+            end
+        end
+        return true
+    end
+    local function applyBindingSnapshot(data)
+        captureId, Config.AimHold.key = nil, nil
+        for _, spec in ipairs(actions) do Options["KB_" .. spec.id]:SetValue("None") end
+        for _, spec in ipairs(actions) do
+            local value = data.bindings[spec.id]
+            if value then Options["KB_" .. spec.id]:SetValue(value) end
+        end
+        refreshBind()
+    end
+    Config.RegisterConfigData("integrated_keybinds", getBindingSnapshot, applyBindingSnapshot, validBindingSnapshot)
     bindGroup:AddDropdown("KB_Feature", { Text = "Feature", Values = names, Default = 1, Callback = function()
         captureId = nil
         refreshBind()
@@ -46920,11 +47006,12 @@ do
             end
         end)
     end
-    Config.RegisterConfigData("integrated_mobile_buttons", function()
+    local function getMobileSnapshot()
         local visible = {}
         for _, spec in ipairs(actions) do visible[spec.id] = T("MB_" .. spec.id) end
         return { version = 1, positions = positions, sizes = mobileSizes, visible = visible }
-    end, function(saved)
+    end
+    local function applyMobileSnapshot(saved)
         for _, spec in ipairs(actions) do
             local p, size, visible = saved.positions[spec.id], saved.sizes[spec.id], saved.visible[spec.id]
             if p then positions[spec.id] = { x = math.clamp(p.x, 0, 1), y = math.clamp(p.y, 0, 1) } end
@@ -46932,7 +47019,9 @@ do
             if type(visible) == "boolean" then Toggles["MB_" .. spec.id]:SetValue(visible) end
         end
         task.defer(function() if not Unloaded then syncMobileSize() end end)
-    end, function(saved)
+    end
+    local function validMobileSnapshot(saved)
+        if type(saved) ~= "table" then return false end
         if saved.version ~= 1 or type(saved.positions) ~= "table" or type(saved.sizes) ~= "table" or type(saved.visible) ~= "table" then return false end
         for _, spec in ipairs(actions) do
             local p, size, visible = saved.positions[spec.id], saved.sizes[spec.id], saved.visible[spec.id]
@@ -46942,7 +47031,95 @@ do
             if visible ~= nil and type(visible) ~= "boolean" then return false end
         end
         return true
-    end)
+    end
+    Config.RegisterConfigData("integrated_mobile_buttons", getMobileSnapshot, applyMobileSnapshot, validMobileSnapshot)
+    do
+        local card = Window:AddConfigCard()
+        local profiles = wrap(controlSection(card:AddSection("Control profiles", "right")))
+        profiles:AddLabel("Save or load buttons and keybinds separately. These files do not change other settings.", true)
+        profiles:AddInput("CTRL_ProfileName", { Text = "Control profile name", Default = "default", Placeholder = "Profile name" })
+
+        local function profilePath(kind, name)
+            if type(name) ~= "string" then return nil end
+            name = name:match("^%s*(.-)%s*$") or ""
+            if #name == 0 or #name > 64 or name == "." or name == ".."
+                or name:find('[%c<>:"/\\|?*]') or name:match("[%.%s]$") then return nil end
+            if kind ~= "buttons" and kind ~= "keybinds" then return nil end
+            return "Austerity_" .. kind .. "_" .. name .. ".json"
+        end
+        local function snapshot(kind)
+            if kind == "buttons" then
+                return { version = 1, kind = kind, data = getMobileSnapshot(),
+                    show = T("MB_Show"), transparency = O("MB_Transparency") }
+            end
+            return { version = 1, kind = kind, data = getBindingSnapshot(), enabled = T("KB_On") }
+        end
+        local function validProfile(profile, kind)
+            if type(profile) ~= "table" or profile.version ~= 1 or profile.kind ~= kind then return false end
+            if kind == "buttons" then
+                local alpha = profile.transparency
+                return validMobileSnapshot(profile.data) and type(profile.show) == "boolean"
+                    and type(alpha) == "number" and alpha == alpha and alpha >= 0 and alpha <= 1
+            end
+            return kind == "keybinds" and validBindingSnapshot(profile.data) and type(profile.enabled) == "boolean"
+        end
+        local function applyProfile(profile, kind)
+            if kind == "buttons" then
+                Config.AimHold.touch = nil
+                if Toggles.MB_Edit then Toggles.MB_Edit:SetValue(false) end
+                applyMobileSnapshot(profile.data)
+                assert(Options.MB_Transparency:SetValue(profile.transparency), "transparency unavailable")
+                assert(Toggles.MB_Show:SetValue(profile.show), "button visibility unavailable")
+            else
+                applyBindingSnapshot(profile.data)
+                assert(Toggles.KB_On:SetValue(profile.enabled), "keybind toggle unavailable")
+            end
+        end
+        local function saveProfile(kind)
+            local path = profilePath(kind, O("CTRL_ProfileName"))
+            if not path then return false, "Invalid profile name" end
+            if type(writefile) ~= "function" or type(readfile) ~= "function" then return false, "File access unavailable" end
+            local data = snapshot(kind)
+            if not validProfile(data, kind) then return false, "Invalid current settings" end
+            local ok, encoded = pcall(function() return hs:JSONEncode(data) end)
+            if not ok or type(encoded) ~= "string" or #encoded > 65536 then return false, "Could not encode profile" end
+            local wrote = pcall(writefile, path, encoded)
+            if not wrote then return false, "Could not write profile" end
+            local read, actual = pcall(readfile, path)
+            if not read or actual ~= encoded then return false, "Saved file could not be verified" end
+            return true, path
+        end
+        local function loadProfile(kind)
+            local path = profilePath(kind, O("CTRL_ProfileName"))
+            if not path then return false, "Invalid profile name" end
+            if type(readfile) ~= "function" then return false, "File access unavailable" end
+            local read, encoded = pcall(readfile, path)
+            if not read or type(encoded) ~= "string" or #encoded > 65536 then return false, "Profile unavailable or too large" end
+            local decoded, data = pcall(function() return hs:JSONDecode(encoded) end)
+            if not decoded or not validProfile(data, kind) then return false, "Invalid profile" end
+            local copied, previous = pcall(function() return hs:JSONDecode(hs:JSONEncode(snapshot(kind))) end)
+            if not copied or not validProfile(previous, kind) then return false, "Could not back up current settings" end
+            local ok, err = pcall(applyProfile, data, kind)
+            if not ok then
+                local restored = pcall(applyProfile, previous, kind)
+                warn("[Austerity] Control profile: " .. tostring(err))
+                return false, restored and "Load failed; previous settings restored" or "Load failed; restore failed"
+            end
+            return true, path
+        end
+        local function reportProfile(label, operation, kind)
+            local ok, detail = operation(kind)
+            local function tr(value)
+                if type(NeverLose.Lib.Translate) == "function" then return NeverLose.Lib:Translate(value) end
+                return value
+            end
+            notify(tr(label), tr(ok and "OK" or "Error") .. ": " .. tr(tostring(detail)))
+        end
+        profiles:AddButton({ Text = "Save button profile", Func = function() reportProfile("Buttons", saveProfile, "buttons") end })
+        profiles:AddButton({ Text = "Load button profile", Func = function() reportProfile("Buttons", loadProfile, "buttons") end })
+        profiles:AddButton({ Text = "Save keybind profile", Func = function() reportProfile("Keybinds", saveProfile, "keybinds") end })
+        profiles:AddButton({ Text = "Load keybind profile", Func = function() reportProfile("Keybinds", loadProfile, "keybinds") end })
+    end
     syncMobileSize = function()
         local spec = byTitle[O("MB_Feature")]
         if not (spec and Options.MB_Size) then return end
@@ -48325,10 +48502,15 @@ end
         table.insert(Cleanup, function() pcall(function() wrap:Destroy() end) end)
     end
 
-    local function applyWhitelistSelection(selectedMap)
+    local function applyWhitelistSelection(selectedMap, clearAll)
         if syncingWhitelist then return end
         syncingWhitelist = true
         local updated = {}
+        if not clearAll then
+            for id in pairs(aimWhitelist) do
+                if not Players:GetPlayerByUserId(id) then updated[id] = true end
+            end
+        end
         for name, enabled in pairs(selectedMap or {}) do
             if enabled and name ~= "-" then
                 local p = Players:FindFirstChild(name)
@@ -48338,7 +48520,7 @@ end
         aimWhitelist = updated
         if SA.Player and isAimWhitelisted(SA.Player) then SA.Player, SA.Part, SA.Active = nil, nil, false end
         if aimAssist.Target and isAimWhitelisted(aimAssist.Target) then aimAssist.Target, aimAssist.TargetPart = nil, nil end
-        for _, id in ipairs({ "AA_WhitelistList", "SA_WhitelistList" }) do
+        for _, id in ipairs({ "AA_WhitelistList", "SA_WhitelistList", "TB_WhitelistList" }) do
             if Options[id] then Options[id]:SetValue(selectedMap or {}) end
         end
         syncingWhitelist = false
@@ -48352,7 +48534,7 @@ end
             local p = Players:GetPlayerByUserId(id)
             if p and p ~= LP then activeNames[p.Name] = true end
         end
-        for _, optId in ipairs({ "AA_WhitelistList", "SA_WhitelistList" }) do
+        for _, optId in ipairs({ "AA_WhitelistList", "SA_WhitelistList", "TB_WhitelistList" }) do
             if Options[optId] then
                 if names then Options[optId]:SetValues(names) end
                 Options[optId]:SetValue(activeNames)
@@ -48368,6 +48550,9 @@ end
     local function addWhitelistControls(tab, dropId)
         local group = tab:AddRightGroupbox("Aim whitelist (Avatars)", "users")
         group:AddLabel("Tap a player's avatar card to whitelist/unwhitelist (synced).", true)
+        if dropId == "TB_WhitelistList" then
+            group:AddLabel("Whitelist is shared with Silent Aim and Aim Assist. Listed players are never targeted by Triggerbot.", true)
+        end
         attachAvatarPicker(group, "wl", IS_MOBILE and 150 or 190)
         group:AddDropdown(dropId, {
             Text = "Quick dropdown", Values = { "-" }, Multi = true,
@@ -48377,10 +48562,11 @@ end
             if Library._refreshPlayers then pcall(Library._refreshPlayers) end
         end })
         group:AddButton({ Text = "Clear whitelist", Func = function()
-            applyWhitelistSelection({})
-            notify("Aim whitelist", "Cleared for both aim modes")
+            applyWhitelistSelection({}, true)
+            notify("Aim whitelist", "Cleared for all aim modes")
         end })
     end
+    Config.AddAimWhitelistControls = addWhitelistControls
     addWhitelistControls(Tabs.Assist, "AA_WhitelistList")
     addWhitelistControls(Tabs.Aim, "SA_WhitelistList")
      
@@ -49548,16 +49734,19 @@ aimTarget:AddButton({ Text = "Add player to aim whitelist", Func = function()
     aimWhitelist[player.UserId] = true
     if SA.Player == player then SA.Player, SA.Part, SA.Active = nil, nil, false end
     if aimAssist.Target == player then aimAssist.Target, aimAssist.TargetPart = nil, nil end
+    if Config.SyncWhitelistDropdowns then Config.SyncWhitelistDropdowns() end
     notify("Aim whitelist", "Added @" .. player.Name)
 end })
 aimTarget:AddButton({ Text = "Remove player from aim whitelist", Func = function()
     local player = Players:FindFirstChild(O("TP_Fallback") or "")
     if not player or player == LP or not player.Parent then notify("Aim whitelist", "Select a player in Players first"); return end
     aimWhitelist[player.UserId] = nil
+    if Config.SyncWhitelistDropdowns then Config.SyncWhitelistDropdowns() end
     notify("Aim whitelist", "Removed @" .. player.Name)
 end })
 aimTarget:AddButton({ Text = "Clear aim whitelist", Func = function()
     aimWhitelist = {}
+    if Config.SyncWhitelistDropdowns then Config.SyncWhitelistDropdowns() end
     notify("Aim whitelist", "Cleared")
 end })
 aimTarget:AddButton({ Text = "Show aim whitelist", Func = function()
@@ -50607,6 +50796,37 @@ end)()
     group:AddDropdown("TB_Activation", { Text = "Trigger activation", Values = { "Always", "Right mouse held", "Hold shortcut" }, Default = 1 })
     group:AddToggle("TB_Team", { Text = "Trigger team check", Default = true })
     group:AddToggle("TB_SelectedOnly", { Text = "Selected player only", Default = false })
+    group:AddToggle("TB_UseRoleMode", { Text = "Use shared job / role filter", Default = false })
+    group:AddDropdown("TB_JobMode", { Text = "Job selection", Values = { "All jobs", "Only selected jobs", "Exclude selected jobs" }, Default = 1 })
+    -- Names from the supplied TeamHandler dump, SHA-256 d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c.
+    local jobValues = { "Santa", "Civilian", "Police", "Mi5", "Military", "Paramedic", "Arms Dealer", "Heavy Arms Dealer",
+        "Car Dealer", "Luxury Car Dealer", "Crook", "Prime Minister", "Guard", "Highway Maintenance", "Bus Driver", "Taxi Driver" }
+    table.sort(jobValues)
+    group:AddDropdown("TB_Jobs", { Text = "Selected jobs", Values = jobValues, Multi = true })
+    group:AddLabel("Only selected jobs requires at least one selection. Team, whitelist and enabled role filters still apply.", true)
+    group:AddLabel("Job names start from the supplied game dump; refresh adds jobs from the current game. Unknown jobs are blocked when a filter is active.", true)
+    group:AddButton({ Text = "Refresh jobs from game", Func = function()
+        task.spawn(function()
+            local modules = svc("ReplicatedStorage"):FindFirstChild("Modules")
+            local module = modules and modules:FindFirstChild("TeamHandler")
+            if not (module and module:IsA("ModuleScript")) then notify("Triggerbot", "Job list unavailable"); return end
+            local ok, handler = pcall(require, module)
+            if Unloaded then return end
+            if not ok or type(handler) ~= "table" or type(handler.Teams) ~= "table" then notify("Triggerbot", "Job list unavailable"); return end
+            local known = {}
+            for _, name in ipairs(jobValues) do known[name] = true end
+            local added = 0
+            for name, value in pairs(handler.Teams) do
+                if type(name) == "string" and #name > 0 and #name <= 128 and type(value) == "table" and not known[name] and #jobValues < 256 then
+                    jobValues[#jobValues + 1], known[name], added = name, true, added + 1
+                end
+            end
+            table.sort(jobValues)
+            if Options.TB_Jobs then Options.TB_Jobs:SetValues(jobValues) end
+            notify("Triggerbot", "Job list refreshed; added " .. tostring(added))
+        end)
+    end })
+    group:AddButton({ Text = "Open job / role settings", Func = function() Config.OpenFeatureSettings("RL_IgnorePrison") end })
     group:AddSlider("TB_Reaction", { Text = "Reaction time", Default = 0.1, Min = 0, Max = 1, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_ShotChance", { Text = "Chance to shoot", Default = 100, Min = 0, Max = 100, Rounding = 0, Suffix = "%" })
@@ -50616,6 +50836,17 @@ end)()
     group:AddLabel("If no focus API is available, interact with the game once after focusing it.", true)
     group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
     group:AddButton({ Text = "Open Weapon tuning", Func = function() Config.OpenFeatureSettings("WPN_AutoReload") end })
+    if Config.AddAimWhitelistControls then Config.AddAimWhitelistControls(Tabs.Trigger, "TB_WhitelistList") end
+    if Library._refreshPlayers then pcall(Library._refreshPlayers) end
+
+    function Config.TriggerJobAllowed(mode, selected, job, knownJobs)
+        if mode == "All jobs" then return true end
+        if type(job) ~= "string" or job == "" or type(selected) ~= "table"
+            or type(knownJobs) ~= "table" or not table.find(knownJobs, job) then return false end
+        if mode == "Only selected jobs" then return selected[job] == true end
+        if mode == "Exclude selected jobs" then return selected[job] ~= true end
+        return false
+    end
 
     local collections = svc("CollectionService")
     local params = RaycastParams.new()
@@ -50819,9 +51050,12 @@ end)()
                     local hp = getHealth(node)
                     local mode = (rage and O("AA_Targets") or O("TB_Targets")) or "Players"
                     local teamOk = rage and (not T("AA_Team") or isEnemy(player)) or (not rage and (not T("TB_Team") or otherTeam(player)))
+                    local job = Config.GetPlayerStats(player)
+                    local jobOk = rage or (Config.TriggerJobAllowed(O("TB_JobMode") or "All jobs", O("TB_Jobs") or {}, job, jobValues)
+                        and (not T("TB_UseRoleMode") or Config.PassesRoleAimFilter(player)))
                     if mode ~= "Dummies" and hp and hp > 0 and not isExcluded(player) and not isAimWhitelisted(player)
                         and (rage or not T("TB_SelectedOnly") or O("TP_Fallback") == player.Name)
-                        and teamOk and (not rage or node == rageModel) then return node end
+                        and teamOk and jobOk and (not rage or node == rageModel) then return node end
                     return nil
                 end
                 local mode = (rage and O("AA_Targets") or O("TB_Targets")) or "Players"

@@ -1,5 +1,15 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: Triggerbot filters and control profiles
+
+Starting from `84e867fd07aa9e25d1ef4a8b06af1948121381ee`, the user requested a Triggerbot whitelist and job filters, separate saving and loading of button and keyboard profiles through the existing config page, and further work on the broader screenshot list. The user clarified that item previews work; they were not modified in this work.
+
+`austerity.lua` adds the existing shared aim whitelist to the Triggerbot tab, preserving offline whitelist entries when editing online selections and synchronizing the three dropdowns. Triggerbot offers all, selected, or excluded jobs and an optional existing role filter; unknown jobs are blocked when job filtering is active. The initial 16 names come from `readyall(1).zip`, SHA-256 `d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c`, `ReplicatedStorage/0220_TeamHandler.ModuleScript.lua`; a button can merge names from the running game's `ReplicatedStorage.Modules.TeamHandler.Teams` if available. Current-game data and behavior have not been verified. Fixed the unreachable Guard branch of automatic role selection.
+
+`Settings → Configs → Control profiles` now saves and loads named button and keybind profiles independently as `Austerity_buttons_<name>.json` and `Austerity_keybinds_<name>.json`; files require executor `readfile`/`writefile`. The ordinary common config also includes the key assignments. Profiles are validated and invalid loads are rejected; an attempted rollback is performed after a load error. No phone or PC executor has been tested. Legacy local mobile layout storage is still present.
+
+Validation from `project`: `../.luau-build/luau-compile -O0 austerity.lua` and `../.luau-build/luau-compile -O1 austerity.lua` exited 0; `git diff --check` exited 0. Temporary Luau tests with mocks passed 8 separate-profile scenarios; earlier isolated checks passed 9 binding scenarios, 8 mobile-layout scenarios, 4 whitelist scenarios, 14 job/role scenarios, and 13 Triggerbot ray/target filtering scenarios. The real UI, game, firing and file persistence were not tested. No overall completion percentage is established; screenshot parity and previously documented issues remain open. Next verify actual game jobs, whitelist behavior and firing, and profile save/load on both devices; continue the screenshot audit in `FEATURE_MATRIX.md` without treating unsupported functionality as complete.
+
 ## Latest work: separate tabs
 
 Starting from `ba4df9200e11afc92f3592221391538f11e11f3f`, the user requested separate Triggerbot and other clearer tabs for PC and mobile. The existing controls were moved without creating duplicate toggle/slider/dropdown flags: `Triggerbot`, `Auto combat`, `Weapon tuning`, `Object ESP`, `Bullet tracers`, `Character effects`, `Camera and world`, and `Sounds`. Ground items, vehicle and printer ESP are in `Object ESP`; world shaders, sky and weather are in `VISUALS → World`. Player ESP remains together with the existing linked player-ESP section. The tab sidebar remains a scrolling frame and its scrollbar is now visible.
