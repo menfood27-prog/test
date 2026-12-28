@@ -20389,6 +20389,18 @@ Kill Volume	Громкость убийства
 Kill Effects	Эффекты убийства
 Test Shoot Sound	Проверить звук выстрела
 Test Kill Sound	Проверить звук убийства
+Shoot sound diagnostics	Диагностика звука выстрела
+Selected sound	Выбранный звук
+Loaded	Загружен
+Not loaded	Не загружен
+Events	События
+Play calls accepted	Запуск принят
+Duplicates	Дубликаты
+Unavailable	Недоступен
+Playback errors	Ошибки запуска
+Last source	Последний источник
+Details printed to console	Подробности выведены в консоль
+Counts are since startup. An accepted play call does not prove the sound was audible.	Счётчики с момента запуска. Принятый запуск не доказывает, что звук был слышен.
 Mute Game Sounds	Заглушить звуки игры
 Sound has not loaded; check asset access and connection.	Звук не загрузился. Проверьте доступ к ресурсу и соединение.
 Volume	Громкость
@@ -42119,7 +42131,7 @@ guard("assets", function()
 	ESP.SoundSettings = H;
 	local previousAudio = GLOBAL.__VisualsAudioRuntime;
 	if type(previousAudio) == "table" and type(previousAudio.Stop) == "function" then pcall(previousAudio.Stop) end;
-	local audioRuntime = {};
+	local audioRuntime = { Active = true };
 	local cfg = {
 		Sheriff = { on = false, volume = 1.8 },
 		Murderer = { on = false, volume = 1.8 },
@@ -42155,9 +42167,9 @@ guard("assets", function()
 	end;
 
 	local function template(name)
-		if not name or name == "Off" then return nil end;
+		if not audioRuntime.Active or not name or name == "Off" then return nil end;
 		local id = resolve(name, killFiles);
-		if not id then return nil end;
+		if not audioRuntime.Active or not id then return nil end;
 		local old = pools[name];
 		if old and old.Parent and old.SoundId == id then return old end;
 		if old then pcall(function() old:Destroy() end) end;
@@ -42213,17 +42225,21 @@ guard("assets", function()
 		end);
 	end;
 	local function play(role, reportLoad)
+		if not audioRuntime.Active then return false end;
 		if not H.KillEnabled and not reportLoad then return false end;
 		local c = configFor(role) or cfg.Murderer;
 		if not (c and c.on) then return false end;
 
 		local now = os.clock();
 		local duplicate = now - lastKillSignalAt < 0.12;
-		lastKillSignalAt = now;
 		if duplicate then return false end;
 		local name = chooseKill();
 		local valid, base = pcall(template, name);
 		if not (valid and c and c.on and base) then return false end;
+		if not reportLoad then
+			local loaded, ready = pcall(function() return base.IsLoaded end);
+			if not loaded or ready ~= true then return false end;
+		end;
 		local s;
 		local ok = pcall(function()
 			if playingKill then
@@ -42249,12 +42265,14 @@ guard("assets", function()
 			activeSounds[s] = nil;
 			pcall(function() s:Destroy() end);
 		end;
+		if ok then lastKillSignalAt = now end;
 		return ok;
 	end;
 
 	local function playNamed(name, pool, volume, reportLoad)
+		if not audioRuntime.Active then return false end;
 		local resolved, id = pcall(resolve, name, pool);
-		if not resolved or not id or name == "Off" then return false end;
+		if not audioRuntime.Active or not resolved or not id or name == "Off" then return false end;
 		local s;
 		local ok = pcall(function()
 			s = ownedSound();
@@ -42304,6 +42322,11 @@ guard("assets", function()
 	end;
 	local playShot;
 	local shotPreview, shotEpoch = nil, 0;
+	local function shotReady()
+		if not shotPreview then return false end;
+		local ok, loaded = pcall(function() return shotPreview.IsLoaded end);
+		return ok and loaded == true;
+	end;
 	local killStatsAvailable = false;
 	local function playLegacyKill(role)
 		if killStatsAvailable then return false end;
@@ -42363,7 +42386,7 @@ guard("assets", function()
 		local entry = hooked[inst];
 		if not entry then return end;
 		local replaceShot = H.ShootEnabled and H.Shoot ~= "Off"
-			and localGameShotTool(inst) ~= nil and shotPreview ~= nil and shotPreview.IsLoaded;
+			and localGameShotTool(inst) ~= nil and shotReady();
 		if not ownSound(inst) and ((H.Hush and wantedMute(inst)) or replaceShot) then
 			if not entry.muted then entry.volume = inst.Volume end;
 			entry.muted = true;
@@ -42413,13 +42436,13 @@ guard("assets", function()
 		end;
 	end;
 	local function hookSound(inst)
-		if not ALIVE or not inst:IsA("Sound") or ownSound(inst) or hooked[inst] then return end;
+		if not ALIVE or not audioRuntime.Active or not inst:IsA("Sound") or ownSound(inst) or hooked[inst] then return end;
 		retireLegacyMute(inst);
 		local entry = { volume = inst.Volume, conns = {}, lastFire = -math.huge };
 		hooked[inst] = entry;
 		local function keep(connection) entry.conns[#entry.conns + 1] = connection end;
 		local function fire()
-			if not ALIVE then return end;
+			if not ALIVE or not audioRuntime.Active then return end;
 			mute(inst);
 			if playShot then
 				local ok, tool = pcall(localGameShotTool, inst);
@@ -42430,8 +42453,7 @@ guard("assets", function()
 			local c = configFor(role);
 			if not (role and c and c.on) or killStatsAvailable then return end;
 			entry.lastFire = os.clock();
-			pcall(function() inst:Stop() end);
-			play(role);
+			if play(role) then pcall(function() inst:Stop() end) end;
 		end;
 		keep(inst.Played:Connect(fire));
 		keep(inst:GetPropertyChangedSignal("Playing"):Connect(function() mute(inst) end));
@@ -42447,11 +42469,11 @@ guard("assets", function()
 	end;
 	local function hookWeapon(tool)
 		local role = toolKind(tool);
-		if not ALIVE or not role or not isLocalTool(tool) or weaponHooks[tool] then return end;
+		if not ALIVE or not audioRuntime.Active or not role or not isLocalTool(tool) or weaponHooks[tool] then return end;
 		local record = {};
 		weaponHooks[tool] = record;
 		record.attack = tool.Activated:Connect(function()
-			if not ALIVE or not isLocalTool(tool) then return end;
+			if not ALIVE or not audioRuntime.Active or not isLocalTool(tool) then return end;
 			lastAttackAt, lastAttackRole = os.clock(), role;
 		end);
 		record.destroy = tool.Destroying:Connect(function()
@@ -42460,11 +42482,11 @@ guard("assets", function()
 		end);
 	end;
 	local function hookDeath(human)
-		if deathHooks[human] then return end;
+		if not audioRuntime.Active or deathHooks[human] then return end;
 		local record = {};
 		deathHooks[human] = record;
 		record.death = human.Died:Connect(function()
-			if not ALIVE then return end;
+			if not ALIVE or not audioRuntime.Active then return end;
 			local creator = human:FindFirstChild("creator") or human:FindFirstChild("Creator");
 			if not (creator and creator:IsA("ObjectValue") and creator.Value == LocalPlayer) then return end;
 			local role = lastAttackRole;
@@ -42529,7 +42551,7 @@ guard("assets", function()
 		end;
 	end;
 	local function discover(inst)
-		if not ALIVE then return end;
+		if not ALIVE or not audioRuntime.Active then return end;
 		if inst:IsA("Tool") then hookWeapon(inst)
 		elseif inst:IsA("Sound") then hookSound(inst)
 		elseif inst:IsA("Humanoid") then hookDeath(inst) end;
@@ -42537,46 +42559,63 @@ guard("assets", function()
 	local function scan()
 		for inst in pairs(hooked) do mute(inst) end;
 	end;
-	NeverLose:AddSignal(workspace.DescendantAdded:Connect(discover));
-	NeverLose:AddSignal(soundService.DescendantAdded:Connect(discover));
-	NeverLose:AddSignal(LocalPlayer.DescendantAdded:Connect(discover));
+	local discoveryConnections, characterConnection = {}, nil;
+	local function watch(signal, callback)
+		local connection = NeverLose:AddSignal(signal:Connect(callback));
+		discoveryConnections[#discoveryConnections + 1] = connection;
+	end;
+	watch(workspace.DescendantAdded, discover);
+	watch(soundService.DescendantAdded, discover);
+	watch(LocalPlayer.DescendantAdded, discover);
 	local function watchLocalCharacter(character)
-		if not ALIVE or LocalPlayer.Character ~= character then return end;
-		NeverLose:AddSignal(character.DescendantAdded:Connect(discover));
+		if not ALIVE or not audioRuntime.Active or LocalPlayer.Character ~= character then return end;
+		if characterConnection then characterConnection:Disconnect() end;
+		characterConnection = NeverLose:AddSignal(character.DescendantAdded:Connect(discover));
 		for _, inst in ipairs(character:GetDescendants()) do discover(inst) end;
 	end;
-	NeverLose:AddSignal(LocalPlayer.CharacterAdded:Connect(watchLocalCharacter));
+	watch(LocalPlayer.CharacterAdded, watchLocalCharacter);
 	if LocalPlayer.Character then watchLocalCharacter(LocalPlayer.Character) end;
 	local function removed(inst)
 		if hooked[inst] then unhookSound(inst) end;
 	end;
-	NeverLose:AddSignal(workspace.DescendantRemoving:Connect(removed));
-	NeverLose:AddSignal(soundService.DescendantRemoving:Connect(removed));
-	NeverLose:AddSignal(LocalPlayer.DescendantRemoving:Connect(removed));
-	audioRuntime.Active = true;
+	watch(workspace.DescendantRemoving, removed);
+	watch(soundService.DescendantRemoving, removed);
+	watch(LocalPlayer.DescendantRemoving, removed);
 	audioRuntime.ScanTask = scanDescendantsAsync("sound scan", { workspace, soundService, LocalPlayer }, discover, function()
 		return audioRuntime.Active;
 	end, 512);
 
 	local shotRemote, shotConn, lastShotSource, lastShotTool, lastShotPaired;
+	local shotStats = { events = 0, played = 0, duplicates = 0, unavailable = 0, errors = 0, lastSource = "-" };
 	local function relatedShotTools(a, b)
 		if not a or not b or a == b then return true end;
 		local ok, related = pcall(function() return a:IsDescendantOf(b) or b:IsDescendantOf(a) end);
 		return ok and related;
 	end;
 	playShot = function(source, tool)
+		if not audioRuntime.Active then return end;
+		shotStats.events += 1;
+		shotStats.lastSource = tostring(source or "-");
 		local now = os.clock();
 		local elapsed = now - lastShotAt;
 		if not H.ShootEnabled or H.Shoot == "Off" then return end;
+		if not shotReady() then shotStats.unavailable += 1; return end;
 		local counterpart = lastShotSource and lastShotSource ~= source and relatedShotTools(lastShotTool, tool);
 		if elapsed <= 0.045 then
 			if counterpart then lastShotPaired = true end;
+			shotStats.duplicates += 1;
 			return;
 		end;
-		if counterpart and not lastShotPaired and elapsed <= 0.18 then lastShotPaired = true; return end;
-		lastShotAt = now;
-		lastShotSource, lastShotTool, lastShotPaired = source, tool, false;
-		playNamed(H.Shoot, soundFiles, H.ShootVolume / 100);
+		if counterpart and not lastShotPaired and elapsed <= 0.18 then
+			lastShotPaired = true; shotStats.duplicates += 1; return;
+		end;
+		if playNamed(H.Shoot, soundFiles, H.ShootVolume / 100) then
+			lastShotAt = now;
+			lastShotSource, lastShotTool, lastShotPaired = source, tool, false;
+			shotStats.played += 1;
+		else
+			shotStats.errors += 1;
+		end;
 	end;
 	local function bindShots()
 		local services = ReplicatedStorage:FindFirstChild("ClientServices");
@@ -42592,7 +42631,7 @@ guard("assets", function()
 		shotRemote = remote;
 		shotConn = remote.OnClientEvent:Connect(function(gun)
 			local character = LocalPlayer.Character;
-			if ALIVE and typeof(gun) == "Instance" and character and gun:IsDescendantOf(character) then playShot("remote", gun) end;
+			if ALIVE and audioRuntime.Active and typeof(gun) == "Instance" and character and gun:IsDescendantOf(character) then playShot("remote", gun) end;
 		end);
 	end;
 	pcall(bindShots);
@@ -42632,7 +42671,7 @@ guard("assets", function()
 			if v == "Off" then return end;
 			task.spawn(function()
 				local ok, id = pcall(resolve, v, soundFiles);
-				if not ALIVE or shotEpoch ~= epoch then return end;
+				if not ALIVE or not audioRuntime.Active or shotEpoch ~= epoch then return end;
 				if not ok or not id then
 					Notification.new({ Title = "Sounds", Content = "Could not open shoot sound: " .. tostring(v), Duration = 5 });
 					return;
@@ -42641,7 +42680,7 @@ guard("assets", function()
 				preview.Name, preview.SoundId, preview.Volume, preview.Parent = "VisualsShootPreload", id, 0, soundService;
 				shotPreview, activeSounds[preview] = preview, true;
 				pcall(function() game:GetService("ContentProvider"):PreloadAsync({ preview }) end);
-				if not ALIVE or shotPreview ~= preview then return end;
+				if not ALIVE or not audioRuntime.Active or shotPreview ~= preview then return end;
 				if not preview.IsLoaded then
 					Notification.new({ Title = "Sounds", Content = "Shoot sound did not load: " .. tostring(v), Duration = 5 });
 				end;
@@ -42678,6 +42717,22 @@ guard("assets", function()
 		end,
 	});
 	Sections.WorldMisc:AddButton({
+		Name = "Shoot sound diagnostics",
+		Callback = function()
+			local function tr(value)
+				return type(lib.Translate) == "function" and lib:Translate(value) or value;
+			end;
+			local report = string.format("%s: %s | %s: %s | %s | %s: %d | %s: %d | %s: %d | %s: %d | %s: %d | %s: %s",
+				tr("Selected sound"), tostring(H.Shoot), tr("Enabled"), tostring(H.ShootEnabled),
+				tr(shotReady() and "Loaded" or "Not loaded"), tr("Events"), shotStats.events, tr("Play calls accepted"), shotStats.played,
+				tr("Duplicates"), shotStats.duplicates, tr("Unavailable"), shotStats.unavailable,
+				tr("Playback errors"), shotStats.errors, tr("Last source"), shotStats.lastSource);
+			print("[Austerity shoot sound] " .. report);
+			Notification.new({ Title = tr("Shoot sound diagnostics"), Content = report .. "\n" .. tr("Details printed to console"), Duration = 10 });
+		end,
+	});
+	Sections.WorldMisc:AddLabel("Counts are since startup. An accepted play call does not prove the sound was audible.", true);
+	Sections.WorldMisc:AddButton({
 		Name = "Test Kill Sound",
 		Callback = function()
 			lastKillSignalAt = -math.huge;
@@ -42708,12 +42763,17 @@ guard("assets", function()
 
 	ESP.ClearSounds = onUnload("sounds", function()
 		audioRuntime.Active = false;
+		shotEpoch += 1;
+		if characterConnection then characterConnection:Disconnect(); characterConnection = nil end;
+		for _, connection in ipairs(discoveryConnections) do connection:Disconnect() end;
+		table.clear(discoveryConnections);
 		killStatsCleanup();
 		H.Hush = false;
 		playingKill, lastKillSignalAt = nil, -math.huge;
 		if GLOBAL.__VisualsAudioRuntime == audioRuntime then GLOBAL.__VisualsAudioRuntime = nil end;
 		for inst in pairs(activeSounds) do inst:Destroy() end;
 		table.clear(activeSounds);
+		shotPreview = nil;
 		for _, record in pairs(weaponHooks) do record.attack:Disconnect(); record.destroy:Disconnect() end;
 		for _, record in pairs(deathHooks) do record.death:Disconnect(); record.destroy:Disconnect() end;
 		for _, connection in ipairs(combatConnections) do connection:Disconnect() end;
