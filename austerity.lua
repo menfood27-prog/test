@@ -20445,6 +20445,16 @@ Kill Effects	Эффекты убийства
 Test Shoot Sound	Проверить звук выстрела
 Test Kill Sound	Проверить звук убийства
 Shoot sound diagnostics	Диагностика звука выстрела
+Retry loading selected shoot sound	Повторить загрузку звука выстрела
+Kill sound diagnostics	Диагностика звука убийства
+Retry loading selected kill sounds	Повторить загрузку звуков убийства
+Ready sounds	Готово звуков
+Kill source	Источник убийства
+Kills counter	Счётчик убийств
+Legacy signals	Другие сигналы
+Auto play requests	Запросы автовоспроизведения
+Fallback after error	Запасной звук после ошибки
+Preload requests returned: %d / %d; check diagnostics	Завершено запросов загрузки: %d / %d; проверьте диагностику
 Selected sound	Выбранный звук
 Loaded	Загружен
 Not loaded	Не загружен
@@ -42225,12 +42235,15 @@ guard("assets", function()
 	local activeSounds, deathHooks = {}, {};
 	local lastAttackAt, lastAttackRole, lastShotAt = 0, nil, -math.huge;
 	local lastKillSignalAt, playingKill, lastKillName = -math.huge, nil, nil;
+	local killStats = { events = 0, played = 0, unavailable = 0, errors = 0, duplicates = 0, disabled = 0 };
 	local random = Random.new();
 
 	local function toolKind(tool)
 		if not tool or not tool:IsA("Tool") then return nil end;
 		local name = string.lower(tool.Name);
-		if tool:FindFirstChild("GunClient") or tool:FindFirstChild("Shoot")
+		local handle = tool:FindFirstChild("Handle");
+		local shot = handle and handle:FindFirstChild("Shoot");
+		if tool:FindFirstChild("GunClient") or tool:FindFirstChild("Shoot") or (shot and shot:IsA("Sound"))
 			or name == "gun" or name == "revolver" or name:find("gun", 1, true) then return "Sheriff" end;
 		if tool:FindFirstChild("KnifeClient") or tool:FindFirstChild("Events")
 			or name == "knife" or name:find("knife", 1, true) or name:find("blade", 1, true) then return "Murderer" end;
@@ -42263,7 +42276,11 @@ guard("assets", function()
 		s.SoundId, s.Volume, s.Looped = id, 1, false;
 		s.Parent = soundService;
 		pools[name] = s;
-		task.spawn(function() pcall(function() game:GetService("ContentProvider"):PreloadAsync({ s }) end) end);
+		task.spawn(function()
+			if audioRuntime.Active and s.Parent then
+				Remote.invoke(function() game:GetService("ContentProvider"):PreloadAsync({ s }) end, 3);
+			end;
+		end);
 		return s;
 	end;
 	local function selectedKills()
@@ -42271,14 +42288,23 @@ guard("assets", function()
 		for _, name in ipairs(killChoices) do if H.Kills[name] then selected[#selected + 1] = name end end;
 		return selected;
 	end;
-	local function chooseKill()
+	local function killReady(name)
+		local sound = pools[name];
+		if not (sound and sound.Parent) then return false end;
+		local ok, ready = pcall(function() return sound.IsLoaded end);
+		return ok and ready == true;
+	end;
+	local function chooseKill(readyOnly)
 		local selected = selectedKills();
+		if readyOnly then
+			local ready = {};
+			for _, name in ipairs(selected) do if killReady(name) then ready[#ready + 1] = name end end;
+			selected = ready;
+		end;
 		if #selected == 0 then return nil end;
 		local index = random:NextInteger(1, #selected);
 		if #selected > 1 and selected[index] == lastKillName then index = index % #selected + 1 end;
-		lastKillName = selected[index];
-		H.LastKill = lastKillName;
-		return lastKillName;
+		return selected[index];
 	end;
 	local function killGain(value)
 		return math.clamp((tonumber(value) or 0) / 100 * 3, 0, 3);
@@ -42311,19 +42337,26 @@ guard("assets", function()
 	end;
 	local function play(role, reportLoad)
 		if not audioRuntime.Active then return false end;
-		if not H.KillEnabled and not reportLoad then return false end;
+		if not reportLoad then killStats.events += 1 end;
+		if not H.KillEnabled and not reportLoad then killStats.disabled += 1; return false end;
 		local c = configFor(role) or cfg.Murderer;
-		if not (c and c.on) then return false end;
+		if not (c and c.on) then if not reportLoad then killStats.unavailable += 1 end; return false end;
 
 		local now = os.clock();
 		local duplicate = now - lastKillSignalAt < 0.12;
-		if duplicate then return false end;
-		local name = chooseKill();
+		if duplicate then if not reportLoad then killStats.duplicates += 1 end; return false end;
+		local name = chooseKill(not reportLoad);
+		if not name then if not reportLoad then killStats.unavailable += 1 end; return false end;
 		local valid, base = pcall(template, name);
-		if not (valid and c and c.on and base) then return false end;
+		if not (valid and c and c.on and base) then
+			if not reportLoad then if valid then killStats.unavailable += 1 else killStats.errors += 1 end end;
+			return false;
+		end;
+		if not audioRuntime.Active or not H.Kills[name] or (not reportLoad and not H.KillEnabled) then return false end;
+		if not reportLoad and os.clock() - lastKillSignalAt < 0.12 then killStats.duplicates += 1; return false end;
 		if not reportLoad then
 			local loaded, ready = pcall(function() return base.IsLoaded end);
-			if not loaded or ready ~= true then return false end;
+			if not loaded or ready ~= true then killStats.unavailable += 1; return false end;
 		end;
 		local s;
 		local ok = pcall(function()
@@ -42350,7 +42383,10 @@ guard("assets", function()
 			activeSounds[s] = nil;
 			pcall(function() s:Destroy() end);
 		end;
-		if ok then lastKillSignalAt = now end;
+		if ok then
+			lastKillSignalAt, lastKillName, H.LastKill = os.clock(), name, name;
+			if not reportLoad then killStats.played += 1 end;
+		elseif not reportLoad then killStats.errors += 1 end;
 		return ok;
 	end;
 
@@ -42406,7 +42442,8 @@ guard("assets", function()
 		return inst:GetAttribute("VisualsOwned") or inst:IsDescendantOf(NeverLose.ScreenGui);
 	end;
 	local playShot;
-	local shotPreview, shotEpoch = nil, 0;
+	local shotPreview, shotLoadedConnection, shotEpoch = nil, nil, 0;
+	local shotPlaybackFailed = false;
 	local function shotReady()
 		if not shotPreview then return false end;
 		local ok, loaded = pcall(function() return shotPreview.IsLoaded end);
@@ -42470,7 +42507,7 @@ guard("assets", function()
 	local function mute(inst)
 		local entry = hooked[inst];
 		if not entry then return end;
-		local replaceShot = H.ShootEnabled and H.Shoot ~= "Off"
+		local replaceShot = H.ShootEnabled and H.Shoot ~= "Off" and not shotPlaybackFailed
 			and localGameShotTool(inst) ~= nil and shotReady();
 		if not ownSound(inst) and ((H.Hush and wantedMute(inst)) or replaceShot) then
 			if not entry.muted then entry.volume = inst.Volume end;
@@ -42638,7 +42675,10 @@ guard("assets", function()
 	local function discover(inst)
 		if not ALIVE or not audioRuntime.Active then return end;
 		if inst:IsA("Tool") then hookWeapon(inst)
-		elseif inst:IsA("Sound") then hookSound(inst)
+		elseif inst:IsA("Sound") then
+			hookSound(inst);
+			local tool = ancestorTool(inst);
+			if tool then hookWeapon(tool) end;
 		elseif inst:IsA("Humanoid") then hookDeath(inst) end;
 	end;
 	local function scan()
@@ -42694,12 +42734,17 @@ guard("assets", function()
 		if counterpart and not lastShotPaired and elapsed <= 0.18 then
 			lastShotPaired = true; shotStats.duplicates += 1; return;
 		end;
-		if playNamed(H.Shoot, soundFiles, H.ShootVolume / 100) then
+		local epoch = shotEpoch;
+		local played = playNamed(H.Shoot, soundFiles, H.ShootVolume / 100);
+		if not audioRuntime.Active or epoch ~= shotEpoch then return end;
+		if played then
 			lastShotAt = now;
 			lastShotSource, lastShotTool, lastShotPaired = source, tool, false;
 			shotStats.played += 1;
+			if shotPlaybackFailed then shotPlaybackFailed = false; scan() end;
 		else
 			shotStats.errors += 1;
+			if not shotPlaybackFailed then shotPlaybackFailed = true; scan() end;
 		end;
 	end;
 	local function bindShots()
@@ -42745,33 +42790,39 @@ guard("assets", function()
 	Sections.WorldMisc:AddLabel("Enable shoot sound"):AddToggle({
 		Default = true, Flag = "shoot_sound_enabled", Callback = function(v) H.ShootEnabled = v == true; scan() end,
 	});
-	Sections.WorldMisc:AddLabel("Shoot"):AddDropdown({
-		Default = "Off", Values = soundNames, Flag = "hitsound",
-		Callback = function(v)
-			H.Shoot = v;
-			shotEpoch += 1;
-			local epoch = shotEpoch;
-			if shotPreview then activeSounds[shotPreview] = nil; shotPreview:Destroy(); shotPreview = nil end;
-			scan();
-			if v == "Off" then return end;
-			task.spawn(function()
-				local ok, id = pcall(resolve, v, soundFiles);
-				if not ALIVE or not audioRuntime.Active or shotEpoch ~= epoch then return end;
-				if not ok or not id then
-					Notification.new({ Title = "Sounds", Content = "Could not open shoot sound: " .. tostring(v), Duration = 5 });
-					return;
-				end;
-				local preview = ownedSound();
-				preview.Name, preview.SoundId, preview.Volume, preview.Parent = "VisualsShootPreload", id, 0, soundService;
-				shotPreview, activeSounds[preview] = preview, true;
-				pcall(function() game:GetService("ContentProvider"):PreloadAsync({ preview }) end);
-				if not ALIVE or not audioRuntime.Active or shotPreview ~= preview then return end;
-				if not preview.IsLoaded then
-					Notification.new({ Title = "Sounds", Content = "Shoot sound did not load: " .. tostring(v), Duration = 5 });
-				end;
-				scan();
+	local function selectShoot(v)
+		H.Shoot = v;
+		shotEpoch += 1;
+		shotPlaybackFailed = false;
+		local epoch = shotEpoch;
+		if shotLoadedConnection then shotLoadedConnection:Disconnect(); shotLoadedConnection = nil end;
+		if shotPreview then activeSounds[shotPreview] = nil; shotPreview:Destroy(); shotPreview = nil end;
+		scan();
+		if v == "Off" then return end;
+		task.spawn(function()
+			local ok, id = pcall(resolve, v, soundFiles);
+			if not ALIVE or not audioRuntime.Active or shotEpoch ~= epoch then return end;
+			if not ok or not id then
+				Notification.new({ Title = "Sounds", Content = "Could not open shoot sound: " .. tostring(v), Duration = 5 });
+				return;
+			end;
+			local preview = ownedSound();
+			preview.Name, preview.SoundId, preview.Volume, preview.Parent = "VisualsShootPreload", id, 0, soundService;
+			shotPreview, activeSounds[preview] = preview, true;
+			shotLoadedConnection = preview.Loaded:Connect(function()
+				if ALIVE and audioRuntime.Active and shotEpoch == epoch and shotPreview == preview then scan() end;
 			end);
-		end,
+			if shotReady() then scan() end;
+			Remote.invoke(function() game:GetService("ContentProvider"):PreloadAsync({ preview }) end, 3);
+			if not ALIVE or not audioRuntime.Active or shotPreview ~= preview then return end;
+			if not preview.IsLoaded then
+				Notification.new({ Title = "Sounds", Content = "Shoot sound is not loaded yet: " .. tostring(v), Duration = 5 });
+			end;
+			scan();
+		end);
+	end;
+	Sections.WorldMisc:AddLabel("Shoot"):AddDropdown({
+		Default = "Off", Values = soundNames, Flag = "hitsound", Callback = selectShoot,
 	});
 	Sections.WorldMisc:AddLabel("Shoot Volume"):AddSlider({
 		Min = 0, Max = 100, Default = 50, Type = "%", Size = 90, Flag = "sound_volume",
@@ -42802,16 +42853,25 @@ guard("assets", function()
 		end,
 	});
 	Sections.WorldMisc:AddButton({
+		Name = "Retry loading selected shoot sound",
+		Callback = function()
+			if H.Shoot == "Off" then
+				Notification.new({ Title = "Sounds", Content = "No sound selected", Duration = 3 });
+			else selectShoot(H.Shoot) end;
+		end,
+	});
+	Sections.WorldMisc:AddButton({
 		Name = "Shoot sound diagnostics",
 		Callback = function()
 			local function tr(value)
 				return type(lib.Translate) == "function" and lib:Translate(value) or value;
 			end;
-			local report = string.format("%s: %s | %s: %s | %s | %s: %d | %s: %d | %s: %d | %s: %d | %s: %d | %s: %s",
+			local report = string.format("%s: %s | %s: %s | %s | %s: %d | %s: %d | %s: %d | %s: %d | %s: %d | %s: %s | %s: %s",
 				tr("Selected sound"), tostring(H.Shoot), tr("Enabled"), tostring(H.ShootEnabled),
 				tr(shotReady() and "Loaded" or "Not loaded"), tr("Events"), shotStats.events, tr("Play calls accepted"), shotStats.played,
 				tr("Duplicates"), shotStats.duplicates, tr("Unavailable"), shotStats.unavailable,
-				tr("Playback errors"), shotStats.errors, tr("Last source"), shotStats.lastSource);
+				tr("Playback errors"), shotStats.errors, tr("Last source"), shotStats.lastSource,
+				tr("Fallback after error"), tostring(shotPlaybackFailed));
 			print("[Austerity shoot sound] " .. report);
 			Notification.new({ Title = tr("Shoot sound diagnostics"), Content = report .. "\n" .. tr("Details printed to console"), Duration = 10 });
 		end,
@@ -42824,6 +42884,55 @@ guard("assets", function()
 			if not play("Murderer", true) then
 				Notification.new({ Title = "Sounds", Content = "No sound selected", Duration = 3 });
 			end;
+		end,
+	});
+
+	Sections.WorldMisc:AddButton({
+		Name = "Kill sound diagnostics",
+		Callback = function()
+			local function tr(value)
+				return type(lib.Translate) == "function" and lib:Translate(value) or value;
+			end;
+			local selected, ready = selectedKills(), 0;
+			for _, name in ipairs(selected) do if killReady(name) then ready += 1 end end;
+			local source = killStatsAvailable and "Kills counter" or "Legacy signals";
+			local report = string.format("%s: %d / %d | %s: %s\n%s: %d | %s: %d | %s: %d | %s: %d | %s: %d | %s: %d",
+				tr("Ready sounds"), ready, #selected, tr("Kill source"), tr(source),
+				tr("Auto play requests"), killStats.events, tr("Play calls accepted"), killStats.played,
+				tr("Unavailable"), killStats.unavailable, tr("Duplicates"), killStats.duplicates,
+				tr("Playback errors"), killStats.errors, tr("Disabled"), killStats.disabled);
+			print("[Austerity kill sound] " .. report);
+			Notification.new({ Title=tr("Kill sound diagnostics"), Content=report .. "\n" .. tr("Details printed to console"), Duration=10 });
+		end,
+	});
+	local retryingKills = false;
+	Sections.WorldMisc:AddButton({
+		Name = "Retry loading selected kill sounds",
+		Callback = function()
+			if retryingKills then Notification.new({ Title="Sounds", Content="Sound retry is still running", Duration=4 }); return end;
+			local selected = selectedKills();
+			if #selected == 0 then Notification.new({ Title="Sounds", Content="No sound selected", Duration=3 }); return end;
+			retryingKills = true;
+			task.spawn(function()
+				local attempted, returned = 0, 0;
+				for _, name in ipairs(selected) do
+					if not ALIVE or not audioRuntime.Active then break end;
+					if H.Kills[name] then
+						attempted += 1;
+						local ok, sound = pcall(template, name);
+						if ok and sound and sound.Parent then
+							local completed = Remote.invoke(function() game:GetService("ContentProvider"):PreloadAsync({ sound }) end, 3);
+							if completed then returned += 1 end;
+						end;
+					end;
+				end;
+				retryingKills = false;
+				if ALIVE and audioRuntime.Active then
+					local templateText = "Preload requests returned: %d / %d; check diagnostics";
+					if type(lib.Translate) == "function" then templateText = lib:Translate(templateText) end;
+					Notification.new({ Title="Sounds", Content=string.format(templateText, returned, attempted), Duration=5 });
+				end;
+			end);
 		end,
 	});
 
@@ -42856,6 +42965,7 @@ guard("assets", function()
 		H.Hush = false;
 		playingKill, lastKillSignalAt = nil, -math.huge;
 		if GLOBAL.__VisualsAudioRuntime == audioRuntime then GLOBAL.__VisualsAudioRuntime = nil end;
+		if shotLoadedConnection then shotLoadedConnection:Disconnect(); shotLoadedConnection = nil end;
 		for inst in pairs(activeSounds) do inst:Destroy() end;
 		table.clear(activeSounds);
 		shotPreview = nil;
