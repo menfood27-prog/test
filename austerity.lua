@@ -53335,6 +53335,66 @@ end)()
     end)
 
      
+    -- readyall(2).zip SHA-256 d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c:
+    -- PlayerGui/0088_Interact.LocalScript.lua:17-56 and ReplicatedStorage/0182_Prompts.ModuleScript.lua:33-55,623-625,689-720.
+    -- The contents of the game's PickupTool asset and the live build are unknown.
+    local nativePickup = (function()
+        local binding = { modules="Modules", prompts="Prompts" }
+        local cachedModule, cachedApi, loading, nextProbe = nil, nil, nil, 0
+        local function api()
+            local folder = svc("ReplicatedStorage"):FindFirstChild(binding.modules)
+            local module = folder and folder:FindFirstChild(binding.prompts)
+            if not (module and module:IsA("ModuleScript")) then cachedModule, cachedApi = nil, nil; return nil end
+            if cachedModule == module and cachedApi then return cachedApi end
+            if loading ~= module and os.clock() >= nextProbe then
+                loading, nextProbe = module, os.clock() + 5
+                task.spawn(function()
+                    local ok, result = pcall(require, module)
+                    if loading == module then loading = nil end
+                    if not Unloaded and ok and type(result) == "table" and type(result.Current) == "function"
+                        and type(result.Entries) == "function" and type(result.TryInput) == "function" then
+                        local currentFolder = svc("ReplicatedStorage"):FindFirstChild(binding.modules)
+                        if currentFolder and currentFolder:FindFirstChild(binding.prompts) == module then
+                            cachedModule, cachedApi = module, result
+                        end
+                    end
+                end)
+            end
+            return nil
+        end
+        local function tryPickup(tool)
+            local prompts = api()
+            if not prompts or Unloaded or not T("AF_On") then return false end
+            local ok, current = pcall(prompts.Current)
+            if not ok or not current or not current:IsA("ProximityPrompt") or not current.Enabled
+                or not current:IsDescendantOf(tool) then return false end
+            local got, entries = pcall(prompts.Entries, current)
+            if not got or type(entries) ~= "table" then return false end
+            local selected
+            for i = 1, math.min(#entries, 32) do
+                local entry = entries[i]
+                if type(entry) == "table" and type(entry.Key) == "string" and #entry.Key <= 32 and type(entry.Text) == "string" then
+                    local text = entry.Text:lower():gsub("^%s+", ""):gsub("%s+$", "")
+                    if text == "pick up" or text == "pickup" or text == "take" then
+                        if selected then return false end
+                        selected = entry.Key
+                    end
+                end
+            end
+            if not selected then return false end
+            local keyOk, key = pcall(function() return Enum.KeyCode[selected] end)
+            if not keyOk or not key or key == Enum.KeyCode.Unknown then return false end
+            local currentOk, currentAgain = pcall(prompts.Current)
+            if not currentOk or currentAgain ~= current or not current.Enabled or not current:IsDescendantOf(tool)
+                or Unloaded or not T("AF_On") or not isGroundTool(tool) then return false end
+            local owner = tool:GetAttribute("OwnerOnly")
+            if type(owner) == "number" and owner ~= LP.UserId then return false end
+            local handled, result = pcall(prompts.TryInput, { KeyCode=key, UserInputType=Enum.UserInputType.Keyboard }, false)
+            return handled and result == true
+        end
+        return { prime=api, tryPickup=tryPickup }
+    end)()
+
     local function pickupWithOverheadCamera(tool, part)
         local function inInventory()
             if not tool or not tool:IsA("Tool") then return false end
@@ -53343,6 +53403,17 @@ end)()
             return (character ~= nil and tool.Parent == character) or (backpack ~= nil and tool.Parent == backpack)
         end
         if inInventory() then return tool end
+        local function validTarget()
+            if not (tool and part and isGroundTool(tool) and part:IsDescendantOf(tool)) then return false end
+            local owner = tool:GetAttribute("OwnerOnly")
+            return type(owner) ~= "number" or owner == LP.UserId
+        end
+        local before = {}
+        local function rememberOwned(container)
+            if container then for _, item in ipairs(container:GetChildren()) do if item:IsA("Tool") then before[item] = true end end end
+        end
+        rememberOwned(LP:FindFirstChildOfClass("Backpack"))
+        rememberOwned(LP.Character)
         local cam = Workspace.CurrentCamera
         local prevType, prevCF = cam and cam.CameraType, cam and cam.CFrame
         local height = O("AF_CamHeight") or 8
@@ -53366,8 +53437,10 @@ end)()
             task.wait(0.18)
             if not Unloaded and T("AF_On") then
                 local r2 = rigRoot(LP.Character)
-                if r2 and part and part:IsDescendantOf(Workspace) then
-                    if type(firetouchinterest) == "function" then
+                if r2 and validTarget() then
+                    local nativeHandled = nativePickup.tryPickup(tool)
+                    if nativeHandled then attempted = true end
+                    if not nativeHandled and not inInventory() and not Unloaded and T("AF_On") and validTarget() and type(firetouchinterest) == "function" then
                         attempted = true
                         pcall(function()
                             firetouchinterest(r2, part, 0)
@@ -53375,10 +53448,12 @@ end)()
                             firetouchinterest(r2, part, 1)
                         end)
                     end
-                    local prompt = tool:FindFirstChildWhichIsA("ProximityPrompt", true)
-                    if prompt and type(fireproximityprompt) == "function" then attempted = true; pcall(fireproximityprompt, prompt) end
-                    local cd = tool:FindFirstChildWhichIsA("ClickDetector", true)
-                    if cd and type(fireclickdetector) == "function" then attempted = true; pcall(fireclickdetector, cd) end
+                    if not nativeHandled and not inInventory() and not Unloaded and T("AF_On") and validTarget() then
+                        local prompt = tool:FindFirstChildWhichIsA("ProximityPrompt", true)
+                        if prompt and type(fireproximityprompt) == "function" then attempted = true; pcall(fireproximityprompt, prompt) end
+                        local cd = tool:FindFirstChildWhichIsA("ClickDetector", true)
+                        if cd and type(fireclickdetector) == "function" then attempted = true; pcall(fireclickdetector, cd) end
+                    end
                 end
             end
             local deadline = os.clock() + 2
@@ -53399,6 +53474,17 @@ end)()
         end
         if not ok then warn("[Austerity] Pickup: " .. tostring(err)); return nil, "pickup error" end
         if inInventory() then return tool end
+        local function newSameName(container)
+            if container then
+                for _, item in ipairs(container:GetChildren()) do
+                    if item:IsA("Tool") and item.Name == tool.Name and not before[item] then return true end
+                end
+            end
+            return false
+        end
+        if newSameName(LP:FindFirstChildOfClass("Backpack")) or newSameName(LP.Character) then
+            return nil, "matching item appeared; pickup unconfirmed"
+        end
         if not attempted then return nil, "no supported pickup interaction" end
         return nil, "pickup not confirmed"
     end
@@ -53410,6 +53496,21 @@ end)()
         local human = character and character:FindFirstChildOfClass("Humanoid")
         if not (tool and tool:IsA("Tool") and human and human.Health > 0) then return false, "character unavailable" end
         if tool.Parent ~= character and (not backpack or tool.Parent ~= backpack) then return false, "item no longer owned" end
+        if tool.Parent ~= character then
+            local equipped = pcall(function() human:EquipTool(tool) end)
+            if not equipped then return false, "could not equip item" end
+            local equipDeadline = os.clock() + 1.5
+            repeat
+                if Unloaded or not T("AF_On") then return false, "farm stopped" end
+                if LP.Character ~= character or human.Parent ~= character or human.Health <= 0 then return false, "character changed" end
+                if tool.Parent == character then break end
+                if tool.Parent ~= backpack then return false, "item no longer owned" end
+                task.wait(0.05)
+            until os.clock() >= equipDeadline
+        end
+        if Unloaded or not T("AF_On") then return false, "farm stopped" end
+        if LP.Character ~= character or human.Parent ~= character or human.Health <= 0 then return false, "character changed" end
+        if tool.Parent ~= character then return false, "equip not confirmed" end
         local stored = LP:FindFirstChild("Stored")
         local events = svc("ReplicatedStorage"):FindFirstChild("Events")
         local remote = events and events:FindFirstChild("Store")
@@ -53488,6 +53589,7 @@ end)()
                 "indexed_ground=" .. tostring(ground) .. (scanned > 2048 and "+" or ""),
                 "matched_in_sample=" .. tostring(selected), "pistol_config_ready=" .. tostring(definitions ~= nil),
                 "pistols_in_sample=" .. (definitions and tostring(pistols) or "unknown"),
+                "native_prompt_ready=" .. tostring(nativePickup.prime() ~= nil),
                 "touch=" .. tostring(type(firetouchinterest) == "function"),
                 "prompt=" .. tostring(type(fireproximityprompt) == "function"),
                 "click=" .. tostring(type(fireclickdetector) == "function"),
@@ -53529,6 +53631,7 @@ end)()
                 if not T("AF_All") and not T("AF_Pistols") and selCount == 0 then
                     setFarmStatus("Status: Select at least 1 item below", Color3.fromRGB(255, 195, 55))
                 else
+                    nativePickup.prime()
                     local root = rigRoot(LP.Character)
                     if root then
                         ensureGroundTracking()
