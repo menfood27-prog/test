@@ -1,5 +1,13 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: grouped menu and two-column pages
+
+Starting from `dbcfeac93897681e23c37b950af24ad828d6138e`, the user reported a long flat list and asked for expandable sections like VISUALS, with two columns on both mobile and PC. The environment restarted before publication; the local changes were recreated from the recorded patch and checked again.
+
+Integrated pages now use existing `Window:AddGroup` navigation: COMBAT contains Silent aim, Aim assist, Triggerbot, Auto combat and Weapon tuning; ACTIONS contains Players, Step TP, Item farming and Object actions; VISUAL TOOLS contains Object ESP, Bullet tracers, Character effects and Camera and world; UTILITIES contains Movement, Controls, Extras and Interface. COMBAT has five subpages so the already separate controls remain separate; the other new groups have four. Sounds is now in MISC → Sounds. Existing VISUALS and PLAYER groups remain in place. Triggerbot and whitelist, weapon and reload, tracer and appearance, camera and weapon appearance, and selected visual groups are arranged in opposite columns; the existing renderer uses two columns on both device types. Mobile animated grids use at most two cards per row and at least 44 pixels of height. This does not imply every page has content in both columns.
+
+Validation from `project`: `../luau-src/luau-compile --null -O0 austerity.lua` and `../luau-src/luau-compile --null -O1 austerity.lua` returned 0; `git diff --check` returned 0. Temporary Luau mocks passed 10 grouped-navigation/column-routing, 8 page-mapping and 4 mobile/desktop grid scenarios. Static comparison with the base revision found the same 415 integrated control declarations and 253 native flag declarations; this does not prove a full configuration round trip. The compiler was built using `make config=release -j4 luau-compile luau` from official Luau commit `658989e5a686c2983fc47bbf28c20a4733aef232`. Actual Roblox layout, touch, search, config loading and gameplay were not tested. Next test expansion, scrolling, both columns, search navigation and old config load in the game on phone and PC. Overall plan completion remains unmeasured.
+
 ## Latest work: selected sky recovery
 
 Starting from `f2c60cb8cadd60e2265369e6e3cde05b05389897`, the user requested continuation. They previously reported that their chosen sky resets when the game changes its sky. The source already had periodic reapplication; the real game's current behavior and the cause of the report have not been observed.

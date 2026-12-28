@@ -19511,6 +19511,15 @@ Anti	Защита
 Menu	Меню
 Settings	Настройки
 Movement	Движение
+COMBAT	БОЙ
+ACTIONS	ДЕЙСТВИЯ
+VISUAL TOOLS	ВИЗУАЛЬНЫЕ ИНСТРУМЕНТЫ
+UTILITIES	УТИЛИТЫ
+Silent aim	Тихое наведение
+Reload and range	Перезарядка и дальность
+Auto combat guide	Настройки автобоя
+Tracer appearance	Внешний вид трассеров
+Weapon appearance	Внешний вид оружия
 Item farming	Фарм предметов
 Object actions	Действия с объектами
 Keybind	Клавиши
@@ -20667,6 +20676,7 @@ local MiscGroup = makeGroup("MISC", "gear", {
 	{ Icon = "person-running", Name = "Animations" },
 	{ Icon = "hammer-code", Name = "Helpers" },
 	{ Icon = "music", Name = "Music" },
+	{ Icon = "volume-2", Name = "Sounds" },
 });
 
 Tabs.Misc = MiscGroup;
@@ -24139,7 +24149,7 @@ Sections.Circles = Visuals.Effects:AddSection({ Name = "Jump / Land", Position =
 Sections.Extras = Visuals.Effects:AddSection({ Name = "Extras", Position = "left" });
 Sections.KillFx = Visuals.Effects:AddSection({ Name = "Kill Effects", Position = "right" });
 Sections.BulletTracer = MM2 and MM2.General:AddSection({ Name = "Bullet Tracers", Position = "right" }) or nil;
-Sections.SoundsPage = Window:AddTab({ Name = "Sounds", Icon = "volume-2" });
+Sections.SoundsPage = MiscGroup.Sounds;
 Sections.WorldMisc = Sections.SoundsPage:AddSection({ Name = "Sounds", Position = "right" });
 Sections.Aura = Visuals.Auras:AddSection({ Name = "Aura", Position = "right" });
 Sections.Trail = Visuals.Trails:AddSection({ Name = "Trail", Position = "right" });
@@ -45729,16 +45739,36 @@ local function adaptExistingTab(tab)
         raw=tab,
     }
 end
-local Tabs = {
-    Home=createTab("Home","home"), Settings=createTab("Movement","settings"), Keybind=createTab("Controls","keyboard"),
-    StepTp=createTab("Step TP","navigation"), Farm=createTab("Item farming","package"), Objects=createTab("Object actions","box"),
-    Tp=createTab("Players","users"), Esp=adaptExistingTab(SaladTabs.Visuals.ESP),
-    World=adaptExistingTab(SaladTabs.Visuals.World), Visuals=adaptExistingTab(SaladVisualPage),
-    Interface=adaptExistingTab(SaladTabs.Visuals.Interface), Extras=createTab("Extras","zap"), Assist=createTab("Aim assist","target"),
-    Aim=createTab("Silent aim","crosshair"), Trigger=createTab("Triggerbot","target"), Rage=createTab("Auto combat","crosshair"),
-    Weapon=createTab("Weapon tuning","crosshair"), ObjectEsp=createTab("Object ESP","eye"), Tracers=createTab("Bullet tracers","crosshair"),
-    CharacterFx=createTab("Character effects","sparkles"), CameraFx=createTab("Camera and world","camera"), Ui=createTab("Interface","palette"),
-}
+local Tabs = (function()
+    local home = createTab("Home", "home")
+    local combat = Window:AddGroup("COMBAT", "crosshair", {
+        { Name = "Silent aim", Icon = "crosshair" }, { Name = "Aim assist", Icon = "target" },
+        { Name = "Triggerbot", Icon = "target" }, { Name = "Auto combat", Icon = "crosshair" },
+        { Name = "Weapon tuning", Icon = "crosshair" },
+    })
+    local actions = Window:AddGroup("ACTIONS", "navigation", {
+        { Name = "Players", Icon = "users" }, { Name = "Step TP", Icon = "navigation" },
+        { Name = "Item farming", Icon = "package" }, { Name = "Object actions", Icon = "box" },
+    })
+    local visualTools = Window:AddGroup("VISUAL TOOLS", "eye", {
+        { Name = "Object ESP", Icon = "eye" }, { Name = "Bullet tracers", Icon = "crosshair" },
+        { Name = "Character effects", Icon = "sparkles" }, { Name = "Camera and world", Icon = "camera" },
+    })
+    local utilities = Window:AddGroup("UTILITIES", "settings", {
+        { Name = "Movement", Icon = "settings" }, { Name = "Controls", Icon = "keyboard" },
+        { Name = "Extras", Icon = "zap" }, { Name = "Interface", Icon = "palette" },
+    })
+    return {
+        Home=home, Settings=adaptExistingTab(utilities.Movement), Keybind=adaptExistingTab(utilities.Controls),
+        StepTp=adaptExistingTab(actions["Step TP"]), Farm=adaptExistingTab(actions["Item farming"]), Objects=adaptExistingTab(actions["Object actions"]),
+        Tp=adaptExistingTab(actions.Players), Esp=adaptExistingTab(SaladTabs.Visuals.ESP),
+        World=adaptExistingTab(SaladTabs.Visuals.World), Visuals=adaptExistingTab(SaladVisualPage),
+        Interface=adaptExistingTab(SaladTabs.Visuals.Interface), Extras=adaptExistingTab(utilities.Extras), Assist=adaptExistingTab(combat["Aim assist"]),
+        Aim=adaptExistingTab(combat["Silent aim"]), Trigger=adaptExistingTab(combat.Triggerbot), Rage=adaptExistingTab(combat["Auto combat"]),
+        Weapon=adaptExistingTab(combat["Weapon tuning"]), ObjectEsp=adaptExistingTab(visualTools["Object ESP"]), Tracers=adaptExistingTab(visualTools["Bullet tracers"]),
+        CharacterFx=adaptExistingTab(visualTools["Character effects"]), CameraFx=adaptExistingTab(visualTools["Camera and world"]), Ui=adaptExistingTab(utilities.Interface),
+    }
+end)()
 function Config.OpenFeatureSettings(flag, showAll)
     for _, item in pairs(NeverLose.SearchIndex) do
         if item.flag == flag and item.kind == "toggle" and type(item.open) == "function" then
@@ -48918,6 +48948,7 @@ espItem:AddToggle("ESP_WeaponBox", { Text = "Item frame box", Default = true })
 espItem:AddToggle("ESP_WeaponCar", { Text = "Show car model for keys", Default = true })
 espItem:AddLabel("Auto-scales with distance & hides 3D models in dense crowds.", true)
 local espBullets = Tabs.Tracers:AddLeftGroupbox("Bullet tracers", "crosshair", true)
+local tracerStyle = Tabs.Tracers:AddRightGroupbox("Tracer appearance", "palette", true)
 local espGround = Tabs.ObjectEsp:AddRightGroupbox("Ground items", "package")
 espBullets:AddToggle("BT_On", { Text = "Bullet tracers", Default = false })
 espBullets:AddToggle("BT_Own", { Text = "My shots", Default = true })
@@ -48925,16 +48956,16 @@ espBullets:AddToggle("BT_Own", { Text = "My shots", Default = true })
 espBullets:AddToggle("BT_Others", { Text = "Other players' shots", Default = true })
     :AddColorPicker("BT_ColOther", { Default = Color3.fromRGB(255, 90, 90), Title = "Other tracer color" })
 espBullets:AddLabel("Shot ownership is estimated from the origin; nearby players can be misclassified.", true)
-espBullets:AddDropdown("BT_Render", { Text = "Tracer rendering", Values = { "2D", "3D" }, Default = 1 })
-espBullets:AddToggle("BT_AlwaysOnTop", { Text = "3D tracers through walls", Default = false })
-espBullets:AddLabel("2D tracers are always on top; 3D through-walls uses the remaining highlight budget.", true)
-espBullets:AddDropdown("BT_Material", { Text = "3D material", Values = { "Neon", "Glass", "ForceField", "Plastic" }, Default = 1 })
-espBullets:AddSlider("BT_Width3D", { Text = "3D width (studs)", Default = 0.08, Min = 0.02, Max = 0.5, Rounding = 2 })
-espBullets:AddSlider("BT_Thick", { Text = "Thickness", Default = 2, Min = 1, Max = 6, Rounding = 0 })
-espBullets:AddSlider("BT_Life", { Text = "Lifetime", Default = 1.5, Min = 0.2, Max = 6, Rounding = 1, Suffix = " s" })
-espBullets:AddToggle("BT_Fade", { Text = "Fade out", Default = true })
-espBullets:AddToggle("BT_Dot", { Text = "Impact dot", Default = true })
-espBullets:AddSlider("BT_DotSize", { Text = "Dot size", Default = 4, Min = 2, Max = 12, Rounding = 0 })
+tracerStyle:AddDropdown("BT_Render", { Text = "Tracer rendering", Values = { "2D", "3D" }, Default = 1 })
+tracerStyle:AddToggle("BT_AlwaysOnTop", { Text = "3D tracers through walls", Default = false })
+tracerStyle:AddLabel("2D tracers are always on top; 3D through-walls uses the remaining highlight budget.", true)
+tracerStyle:AddDropdown("BT_Material", { Text = "3D material", Values = { "Neon", "Glass", "ForceField", "Plastic" }, Default = 1 })
+tracerStyle:AddSlider("BT_Width3D", { Text = "3D width (studs)", Default = 0.08, Min = 0.02, Max = 0.5, Rounding = 2 })
+tracerStyle:AddSlider("BT_Thick", { Text = "Thickness", Default = 2, Min = 1, Max = 6, Rounding = 0 })
+tracerStyle:AddSlider("BT_Life", { Text = "Lifetime", Default = 1.5, Min = 0.2, Max = 6, Rounding = 1, Suffix = " s" })
+tracerStyle:AddToggle("BT_Fade", { Text = "Fade out", Default = true })
+tracerStyle:AddToggle("BT_Dot", { Text = "Impact dot", Default = true })
+tracerStyle:AddSlider("BT_DotSize", { Text = "Dot size", Default = 4, Min = 2, Max = 12, Rounding = 0 })
 espGround:AddToggle("GI_On", { Text = "Ground items", Default = false })
 espGround:AddToggle("GI_Name", { Text = "Name", Default = true })
     :AddColorPicker("GI_NameCol", { Default = Color3.fromRGB(255, 235, 120), Title = "Name color" })
@@ -50751,20 +50782,21 @@ end
  
 ;(function()
     local group = Tabs.Weapon:AddLeftGroupbox("Client weapon tuning", "crosshair")
+    local reloadGroup = Tabs.Weapon:AddRightGroupbox("Reload and range", "crosshair")
     group:AddToggle("WPN_NoSpread", { Text = "No spread (client)", Default = false })
     group:AddToggle("WPN_NoRecoil", { Text = "No recoil (client)", Default = false })
     group:AddToggle("WPN_FireRate", { Text = "Adjust fire rate (client)", Default = false })
     group:AddSlider("WPN_FireRateScale", { Text = "Fire rate multiplier", Default = 1.5, Min = 0.5, Max = 4, Rounding = 1 })
     group:AddToggle("WPN_MinFireDelay", { Text = "Minimum fire delay (client: 0.03 s)", Default = false })
-    group:AddToggle("WPN_FastReload", { Text = "Fast reload (client)", Default = false })
-    group:AddSlider("WPN_ReloadScale", { Text = "Reload speed multiplier", Default = 2, Min = 1, Max = 5, Rounding = 1 })
-    group:AddToggle("WPN_MinReloadDelay", { Text = "Minimum reload time (client: 0.1 s)", Default = false })
-    group:AddToggle("WPN_AutoReload", { Text = "Auto reload below threshold", Default = false })
-    group:AddSlider("WPN_ReloadThreshold", { Text = "Auto reload at ammo percentage", Default = 25, Min = 0, Max = 99, Rounding = 0, Suffix = "%" })
-    group:AddLabel("Uses the game's reload callback when idle; requires upvalue access. The game already reloads an emptied magazine.", true)
-    group:AddToggle("WPN_Range", { Text = "Adjust range (client)", Default = false })
-    group:AddSlider("WPN_RangeScale", { Text = "Range multiplier", Default = 2, Min = 1, Max = 4, Rounding = 1 })
-    group:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
+    reloadGroup:AddToggle("WPN_FastReload", { Text = "Fast reload (client)", Default = false })
+    reloadGroup:AddSlider("WPN_ReloadScale", { Text = "Reload speed multiplier", Default = 2, Min = 1, Max = 5, Rounding = 1 })
+    reloadGroup:AddToggle("WPN_MinReloadDelay", { Text = "Minimum reload time (client: 0.1 s)", Default = false })
+    reloadGroup:AddToggle("WPN_AutoReload", { Text = "Auto reload below threshold", Default = false })
+    reloadGroup:AddSlider("WPN_ReloadThreshold", { Text = "Auto reload at ammo percentage", Default = 25, Min = 0, Max = 99, Rounding = 0, Suffix = "%" })
+    reloadGroup:AddLabel("Uses the game's reload callback when idle; requires upvalue access. The game already reloads an emptied magazine.", true)
+    reloadGroup:AddToggle("WPN_Range", { Text = "Adjust range (client)", Default = false })
+    reloadGroup:AddSlider("WPN_RangeScale", { Text = "Range multiplier", Default = 2, Min = 1, Max = 4, Rounding = 1 })
+    reloadGroup:AddLabel("Uses loaded gun settings; server acceptance is not confirmed.", true)
 
     local spread = { fields = { "Spread", "MoveSpread", "AirSpread", "Bloom", "BloomMax" }, records = {} }
     local recoil = { fields = { "Up", "Side", "Shake", "Fov", "Kick", "Rise", "Roll", "Heat" }, records = {} }
@@ -50877,15 +50909,16 @@ end)()
 
 ;(function()
     local rage = Tabs.Rage:AddLeftGroupbox("Ragebot (camera + trigger)", "crosshair")
+    local rageGuide = Tabs.Rage:AddRightGroupbox("Auto combat guide", "target")
     rage:AddToggle("RB_On", { Text = "Auto combat (camera and fire)", Default = false })
-    rage:AddLabel("Uses Aim Assist target, FOV, visibility, team, activation and movement settings.", true)
-    rage:AddLabel("Uses Triggerbot distance, reaction, interval and chance to shoot. The ray must reach the selected part.", true)
-    rage:AddLabel("Disable Silent Aim while using this mode. Auto reload is configured in Weapon tuning.", true)
-    rage:AddLabel("A client attempt is not proof of a hit or server acceptance.", true)
-    rage:AddButton({ Text = "Open Aim Assist settings", Func = function() Config.OpenFeatureSettings("AA_On", true) end })
-    rage:AddButton({ Text = "Open Triggerbot settings", Func = function() Config.OpenFeatureSettings("TB_On") end })
-    rage:AddButton({ Text = "Open Weapon tuning", Func = function() Config.OpenFeatureSettings("WPN_AutoReload") end })
-    local group = Tabs.Trigger:AddRightGroupbox("Triggerbot", "target")
+    rageGuide:AddLabel("Uses Aim Assist target, FOV, visibility, team, activation and movement settings.", true)
+    rageGuide:AddLabel("Uses Triggerbot distance, reaction, interval and chance to shoot. The ray must reach the selected part.", true)
+    rageGuide:AddLabel("Disable Silent Aim while using this mode. Auto reload is configured in Weapon tuning.", true)
+    rageGuide:AddLabel("A client attempt is not proof of a hit or server acceptance.", true)
+    rageGuide:AddButton({ Text = "Open Aim Assist settings", Func = function() Config.OpenFeatureSettings("AA_On", true) end })
+    rageGuide:AddButton({ Text = "Open Triggerbot settings", Func = function() Config.OpenFeatureSettings("TB_On") end })
+    rageGuide:AddButton({ Text = "Open Weapon tuning", Func = function() Config.OpenFeatureSettings("WPN_AutoReload") end })
+    local group = Tabs.Trigger:AddLeftGroupbox("Triggerbot", "target")
     group:AddToggle("TB_On", { Text = "Triggerbot enabled", Default = false })
     group:AddDropdown("TB_Targets", { Text = "Trigger targets", Values = { "Players", "Dummies", "Both" }, Default = 1 })
     group:AddDropdown("TB_Part", { Text = "Trigger body part", Values = { "All", "Head", "Torso", "Limbs", "Custom" }, Default = 1 })
@@ -54548,6 +54581,7 @@ end)()
     function Config.CreateAnimGrid(group, cols, cellH, count)
         local container = group and group.tab and group.tab.Container
         if not container then return nil end
+        if IS_MOBILE then cols, cellH = math.min(cols, 2), math.max(cellH, 44) end
         local rows = math.ceil(count / cols)
         local pad = 5
         local totalH = rows * cellH + math.max(0, rows - 1) * pad + 2
@@ -54633,7 +54667,7 @@ end)()
 
  
 ;(function()
-    local gStudio = Tabs.CharacterFx:AddRightGroupbox("3D Visuals Studio (Tap & Spin)", "sparkles")
+    local gStudio = Tabs.CharacterFx:AddLeftGroupbox("3D Visuals Studio (Tap & Spin)", "sparkles")
     gStudio:AddLabel("Drag 3D avatar to rotate. Tap badges directly on your character to toggle FX live!", true)
     local container = gStudio.tab and gStudio.tab.Container
     if not container then return end
@@ -54876,7 +54910,7 @@ end)()
 ;(function()
     local Lighting = svc("Lighting")
     local gWorld = Tabs.World:AddLeftGroupbox("World Shaders (Animated)", "sun")
-    local gSky = Tabs.World:AddLeftGroupbox("Sky & Atmosphere (Animated)", "cloud-sun")
+    local gSky = Tabs.World:AddRightGroupbox("Sky & Atmosphere (Animated)", "cloud-sun")
 
     local fxCC, fxBloom, fxRays, fxSky = nil, nil, nil, nil
     local origSkies = {}
@@ -55363,7 +55397,7 @@ end)()
  
 ;(function()
     local gAura = Tabs.CharacterFx:AddRightGroupbox("Body Auras (Animated)", "sparkles")
-    local gTrail = Tabs.CharacterFx:AddRightGroupbox("Walk Trails (Animated)", "wind")
+    local gTrail = Tabs.CharacterFx:AddLeftGroupbox("Walk Trails (Animated)", "wind")
     local gBody = Tabs.CharacterFx:AddRightGroupbox("Hat, Ring & Self Chams", "shield")
 
     local AURA_ORDER = { "Sparkles", "Flames", "Sakura", "Frost", "Void", "Rainbow" }
@@ -55793,7 +55827,8 @@ end)()
 
  
 ;(function()
-    local gCam = Tabs.CameraFx:AddRightGroupbox("Camera, Weapon Skin & X-Ray", "camera")
+    local gCam = Tabs.CameraFx:AddLeftGroupbox("Camera, Weapon Skin & X-Ray", "camera")
+    local gSkin = Tabs.CameraFx:AddRightGroupbox("Weapon appearance", "palette")
     local WMAT_ORDER = { "ForceField", "Neon", "Glass", "Metal", "SmoothPlastic" }
 
     local wMatCards, wMatAnims = {}, {}
@@ -55803,7 +55838,7 @@ end)()
     end
     Config.RegisterStateOption("VC_HandsMat", WMAT_ORDER, 1, syncWMatCards)
 
-    local wg = Config.CreateAnimGrid(gCam, 5, 40, #WMAT_ORDER)
+    local wg = Config.CreateAnimGrid(gSkin, 5, 40, #WMAT_ORDER)
     if wg then
         for i, name in ipairs(WMAT_ORDER) do
             local short = name == "ForceField" and "Field" or name == "SmoothPlastic" and "Matte" or name
@@ -55837,9 +55872,9 @@ end)()
         end)
     end
 
-    gCam:AddToggle("VC_Hands", { Text = "Weapon / Tool skin", Default = false, Callback = syncWMatCards })
+    gSkin:AddToggle("VC_Hands", { Text = "Weapon / Tool skin", Default = false, Callback = syncWMatCards })
         :AddColorPicker("VC_HandsCol", { Default = Color3.fromRGB(214, 31, 44), Title = "Weapon skin color" })
-    gCam:AddToggle("VC_HandsRGB", { Text = "Rainbow weapon", Default = false })
+    gSkin:AddToggle("VC_HandsRGB", { Text = "Rainbow weapon", Default = false })
     gCam:AddToggle("VC_FovOn", { Text = "FOV changer", Default = false, Callback = function(v)
         if ESP.CameraFov then ESP.CameraFov.Set("advanced", v, O("VC_FovVal") or 85) end
     end })
