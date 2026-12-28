@@ -20384,6 +20384,19 @@ Bounty	Награда
 Role: ?	Роль: ?
 Status: ?	Статус: ?
 WANTED	РОЗЫСК
+NOT WANTED	НЕ В РОЗЫСКЕ
+Name, role or status...	Имя, профессия или статус...
+Selections save locally when file access is available. Loading a shared config replaces the current selection.	Выбор сохраняется локально при доступе к файлам. Загрузка общего конфига заменяет текущий выбор.
+Loaded model templates can appear as previews; their names may differ from actual tools.	Показываются доступные шаблоны моделей; их имена могут отличаться от имён предметов.
+Local file save failed; current selection is kept for this session	Не удалось сохранить файл. Выбор останется только на время этой сессии.
+Unavailable entries are retained for selection but have no current model.	Недоступные записи остаются в списке, но их модель сейчас не загружена.
+Auto farm diagnostics	Диагностика автофарма
+Checks loaded objects and available interactions; it does not pick up or store an item.	Проверяет загруженные объекты и доступные взаимодействия; предметы не подбирает и не сохраняет.
+Local selection file is invalid; trying an older copy.	Локальный файл выбора повреждён; проверяю старую копию.
+Diagnostics already running	Диагностика уже выполняется.
+Diagnostics failed; see console	Диагностика завершилась ошибкой; смотри консоль.
+Store only items marked Keep	Сохранять только отмеченное в Keep
+Keep-only storage matches the picked tool's internal name exactly.	Режим Keep сверяет точное внутреннее имя подобранного предмета.
 FUGITIVE	БЕГЛЕЦ
 INNOCENT	НЕВИНОВЕН
 NAUGHTY	ОСЛУШНИК
@@ -49839,7 +49852,7 @@ local function updateESP()
 end
 local tpGroup = Tabs.Tp:AddLeftGroupbox("Players", "users")
 local tpOpts = Tabs.Tp:AddRightGroupbox("Teleport options", "settings", true)
-tpGroup:AddInput("TP_Filter", { Text = "Search player", Default = "", Placeholder = "Name or display name...", Finished = false,
+tpGroup:AddInput("TP_Filter", { Text = "Search player", Default = "", Placeholder = "Name, role or status...", Finished = false,
     Callback = function() if Library._refreshPlayers then Library._refreshPlayers() end end })
 tpGroup:AddLabel("Tap a name to select it; use the buttons below it for player actions.", true)
 tpOpts:AddToggle("TP_Auto", { Text = "Auto refresh (5 s)", Default = true })
@@ -50310,7 +50323,7 @@ if tpActions then
 end
 local function makeRow(plr)
     local row = Instance.new("Frame")
-    row.Size = UDim2.new(1, -6, 0, IS_MOBILE and 88 or 54)
+    row.Size = UDim2.new(1, -6, 0, 112)
     row.BackgroundColor3 = scheme("MainColor", Color3.fromRGB(25, 25, 25))
     row.BorderSizePixel = 0
     local rc = Instance.new("UICorner"); rc.CornerRadius = UDim.new(0, 4); rc.Parent = row
@@ -50324,7 +50337,7 @@ local function makeRow(plr)
     local nameLbl = Instance.new("TextButton")
     nameLbl.BackgroundTransparency = 1
     nameLbl.Position = UDim2.fromOffset(50, 5)
-    nameLbl.Size = UDim2.new(1, IS_MOBILE and -56 or -198, 0, 18)
+    nameLbl.Size = UDim2.new(1, -56, 0, 18)
     nameLbl.TextXAlignment = Enum.TextXAlignment.Left
     nameLbl.Font = Enum.Font.Code
     nameLbl.TextSize = 14
@@ -50338,7 +50351,7 @@ local function makeRow(plr)
     end)
     local sub = nameLbl:Clone()
     sub.Position = UDim2.fromOffset(50, 24)
-    sub.Size = UDim2.new(1, IS_MOBILE and -56 or -198, 0, IS_MOBILE and 23 or 26)
+    sub.Size = UDim2.new(1, -56, 0, 40)
     sub.TextTransparency = 0.4
     sub.TextSize = 11
     sub.TextWrapped = true
@@ -50346,8 +50359,8 @@ local function makeRow(plr)
     sub.Parent = row
     sub.Activated:Connect(function() Options.TP_Fallback:SetValue(plr.Name) end)
     local btn = Instance.new("TextButton")
-    btn.Size = IS_MOBILE and UDim2.new(1 / 3, -6, 0, 36) or UDim2.fromOffset(44, 30)
-    btn.Position = IS_MOBILE and UDim2.new(2 / 3, 2, 0, 48) or UDim2.new(1, -48, 0.5, -15)
+    btn.Size = UDim2.new(1 / 3, -6, 0, 36)
+    btn.Position = UDim2.new(2 / 3, 2, 0, 72)
     btn.BackgroundColor3 = Color3.fromRGB(31, 82, 148)
     btn.BorderSizePixel = 0
     btn.Text = "TP"
@@ -50360,7 +50373,7 @@ local function makeRow(plr)
     btn.Activated:Connect(function() teleportTo(plr) end)   
     local spec = btn:Clone()
     spec.Text = "Spec"
-    spec.Position = IS_MOBILE and UDim2.new(1 / 3, 2, 0, 48) or UDim2.new(1, -96, 0.5, -15)
+    spec.Position = UDim2.new(1 / 3, 2, 0, 72)
     spec.BackgroundColor3 = scheme("OutlineColor", Color3.fromRGB(60, 60, 60))
     spec.TextColor3 = Color3.new(1, 1, 1)
     spec.Parent = row
@@ -50370,7 +50383,7 @@ local function makeRow(plr)
     local follow = btn:Clone()
     follow.Text = "∞ TP"
     follow.TextSize = 12
-    follow.Position = IS_MOBILE and UDim2.new(0, 2, 0, 48) or UDim2.new(1, -144, 0.5, -15)
+    follow.Position = UDim2.new(0, 2, 0, 72)
     follow.BackgroundColor3 = scheme("OutlineColor", Color3.fromRGB(60, 60, 60))
     follow.TextColor3 = Color3.new(1, 1, 1)
     follow.Parent = row
@@ -50402,7 +50415,7 @@ local function playerStatusText(p)
     local status = { "@" .. p.Name }
     local okStats, team, _, bounty = pcall(Config.GetPlayerStats, p)
     local role = okStats and type(team) == "string" and team ~= "" and team or nil
-    table.insert(status, role or tr("Role: ?"))
+    table.insert(status, role and tr(role) or tr("Role: ?"))
     local okData, knownWanted, wanted, fugitive, prisonUntil = pcall(function()
         local stats = p:FindFirstChild("Stats")
         local field = stats and stats:FindFirstChild("Wanted")
@@ -50415,8 +50428,9 @@ local function playerStatusText(p)
     if okData and knownWanted then
         local state
         if role == "Santa" and not fugitive then state = wanted and "NAUGHTY" or "NICE"
-        else state = wanted and "WANTED" or (fugitive and "FUGITIVE" or "INNOCENT") end
+        else state = wanted and "WANTED" or "NOT WANTED" end
         table.insert(status, tr(state))
+        if fugitive then table.insert(status, tr("FUGITIVE")) end
     elseif okData and fugitive then
         table.insert(status, tr("FUGITIVE"))
     else
@@ -50431,7 +50445,7 @@ local function playerStatusText(p)
     if okStats and type(bounty) == "number" and bounty > 0 and bounty < math.huge then
         table.insert(status, tr("Bounty") .. ": " .. tostring(math.floor(bounty)))
     end
-    return table.concat(status, " | ")
+    return table.concat(status, " | "), role
 end
 function Library._refreshPlayers()
     if Unloaded then return end
@@ -50449,7 +50463,12 @@ function Library._refreshPlayers()
     if not listFrame then
         return
     end
-    local filter = (O("TP_Filter") or ""):lower()
+    local function foldPlayerText(value)
+        value = tostring(value or "")
+        if type(NeverLose.Lib.LocaleLower) == "function" then return NeverLose.Lib:LocaleLower(value) end
+        return value:lower()
+    end
+    local filter = foldPlayerText(O("TP_Filter")):match("^%s*(.-)%s*$") or ""
     local present = {}
     for i, p in ipairs(list) do
         present[p] = true
@@ -50458,10 +50477,13 @@ function Library._refreshPlayers()
         r.spec.Text = spectating == p and "Stop" or "Spec"
         r.follow.Text = teleport.mode == "follow" and teleport.player == p and "Stop" or "∞ TP"
         r.name.Text = p.DisplayName
-        r.sub.Text = playerStatusText(p)
+        local status, role = playerStatusText(p)
+        r.sub.Text = status
         r.frame.LayoutOrder = i
-        r.frame.Visible = filter == "" or p.Name:lower():find(filter, 1, true) ~= nil
-            or p.DisplayName:lower():find(filter, 1, true) ~= nil
+        r.frame.Visible = filter == "" or foldPlayerText(p.Name):find(filter, 1, true) ~= nil
+            or foldPlayerText(p.DisplayName):find(filter, 1, true) ~= nil
+            or foldPlayerText(status):find(filter, 1, true) ~= nil
+            or foldPlayerText(role):find(filter, 1, true) ~= nil
     end
     for p, r in pairs(rows) do
         if not present[p] then r.frame:Destroy(); rows[p] = nil end
@@ -52473,8 +52495,10 @@ end)()
     local WHITE = Color3.fromRGB(240, 240, 244)
     local MUTED = Color3.fromRGB(136, 136, 148)
     local hs = svc("HttpService")
-    local keepFile = "Austerity_kept_weapons.json"
-    local farmFile = "Austerity_farm_items.json"
+    local keepFile = "Austerity_kept_weapons_v2.json"
+    local farmFile = "Austerity_farm_items_v2.json"
+    local legacyKeepFile = "Austerity_kept_weapons.json"
+    local legacyFarmFile = "Austerity_farm_items.json"
 
     local gFarm = Tabs.Farm:AddLeftGroupbox("1. Select Items & Auto Farm", "package")
     local gKeep = Tabs.Farm:AddRightGroupbox("2. Keep / Save Weapons", "shield")
@@ -52484,11 +52508,26 @@ end)()
     gFarm:AddToggle("AF_All", { Text = "Farm ALL ground items (ignore filter)", Default = false })
     gFarm:AddToggle("AF_Pistols", { Text = "Include configured pistols", Default = false })
     gFarm:AddToggle("AF_AutoStore", { Text = "Store confirmed pickups", Default = false })
+    gFarm:AddToggle("AF_StoreKeptOnly", { Text = "Store only items marked Keep", Default = false })
+    gFarm:AddLabel("Keep-only storage matches the picked tool's internal name exactly.", true)
     gFarm:AddToggle("AF_CamDown", { Text = "Top-down camera on pickup", Default = true })
     gFarm:AddSlider("AF_CamHeight", { Text = "Pickup camera height", Default = 8, Min = 4, Max = 18, Rounding = 0, Suffix = " st" })
     gFarm:AddToggle("AF_Return", { Text = "Return to Safe Spot after grab", Default = false })
     gFarm:AddLabel("The list shows loaded templates and observed tools. Older saved names remain selectable.", true)
     gFarm:AddLabel("A shared display name can select multiple tools; use an internal name when shown to narrow the selection.", true)
+    gFarm:AddLabel("Unavailable entries are retained for selection but have no current model.", true)
+    local showFarmDiagnostics = function() end
+    local farmDiagnosticsRunning = false
+    gFarm:AddButton({ Text = "Auto farm diagnostics", Func = function()
+        if farmDiagnosticsRunning then notify("Auto farm diagnostics", "Diagnostics already running"); return end
+        farmDiagnosticsRunning = true
+        task.spawn(function()
+            local ok, err = pcall(showFarmDiagnostics)
+            farmDiagnosticsRunning = false
+            if not ok then warn("[Austerity farm diagnostics] " .. tostring(err)) end
+        end)
+    end })
+    gFarm:AddLabel("Checks loaded objects and available interactions; it does not pick up or store an item.", true)
     local refreshingItems = false
     gFarm:AddButton({ Text = "Refresh loaded item templates", Func = function()
         if refreshingItems then notify("Items", "A refresh is already running"); return end
@@ -52508,20 +52547,41 @@ end)()
 
     local selectedFarm = {}
     local keptWeapons = {}
-    if type(readfile) == "function" then
-        pcall(function()
-            local data = hs:JSONDecode(readfile(keepFile))
-            if type(data) == "table" then
-                for k, v in pairs(data) do if type(k) == "string" and v == true then keptWeapons[k] = true end end
-            end
-        end)
-        pcall(function()
-            local data = hs:JSONDecode(readfile(farmFile))
-            if type(data) == "table" then
-                for k, v in pairs(data) do if type(k) == "string" and v == true then selectedFarm[k] = true end end
-            end
-        end)
+    local function isKeptForStore(name, keepOnly, names)
+        return not keepOnly or (type(name) == "string" and names[name] == true)
     end
+    local function readNameSet(path, legacy)
+        if type(readfile) ~= "function" then return nil end
+        local ok, raw = pcall(readfile, path)
+        if not ok or type(raw) ~= "string" or #raw > 65536 then return nil end
+        local decoded, data = pcall(function() return hs:JSONDecode(raw) end)
+        if not decoded or type(data) ~= "table" then return nil end
+        if Config.ValidNameSet(data) then return data end
+        if not legacy then return nil end
+        local filtered, count = {}, 0
+        for name, enabled in pairs(data) do
+            count += 1
+            if count > 2048 then return nil end
+            if type(name) == "string" and #name <= 128 and enabled == true then filtered[name] = true end
+        end
+        return filtered
+    end
+    local function loadNameSet(target, path, legacy, label)
+        local data = readNameSet(path)
+        if not data then
+            if type(isfile) == "function" then
+                local ok, exists = pcall(isfile, path)
+                if ok and exists == true then
+                    warn("[Austerity] Invalid local selection: " .. path)
+                    notify(label or "Farm Items", "Local selection file is invalid; trying an older copy.")
+                end
+            end
+            data = readNameSet(legacy, true)
+        end
+        if data then for name in pairs(data) do target[name] = true end end
+    end
+    loadNameSet(keptWeapons, keepFile, legacyKeepFile, "Keep Weapons")
+    loadNameSet(selectedFarm, farmFile, legacyFarmFile, "Farm Items")
     Config.RegisterConfigData("integrated_item_selection", function()
         return { farm = selectedFarm, keep = keptWeapons }
     end, function(data)
@@ -52532,8 +52592,60 @@ end)()
         return type(data.farm) == "table" and type(data.keep) == "table"
             and Config.ValidNameSet(data.farm) and Config.ValidNameSet(data.keep)
     end)
-    local function saveKeptToDisk() end
-    local function saveFarmToDisk() end
+    local lastSaveWarning = {}
+    local function saveNameSet(path, values)
+        if Unloaded then return false, "module stopped" end
+        if type(writefile) ~= "function" or type(readfile) ~= "function" or type(isfile) ~= "function" then return false, "file access unavailable" end
+        if not Config.ValidNameSet(values) then return false, "selection is invalid or too large" end
+        local ok, encoded = pcall(function() return hs:JSONEncode(values) end)
+        if not ok or type(encoded) ~= "string" or #encoded > 65536 then return false, "selection is too large to save" end
+        local staged = pcall(writefile, path .. ".tmp", encoded)
+        local readStage, stage = pcall(readfile, path .. ".tmp")
+        if not staged or not readStage or stage ~= encoded then return false, "temporary save could not be verified" end
+        local checked, exists = pcall(isfile, path)
+        if not checked or type(exists) ~= "boolean" then return false, "could not inspect existing save" end
+        local old
+        if exists then
+            local readOld
+            readOld, old = pcall(readfile, path)
+            if not readOld or type(old) ~= "string" then return false, "existing save could not be read" end
+            if #old > 65536 then return false, "existing save is too large" end
+            local backed = pcall(writefile, path .. ".bak", old)
+            local readBackup, backup = pcall(readfile, path .. ".bak")
+            if not backed or not readBackup or backup ~= old then return false, "backup could not be verified" end
+        end
+        if Unloaded then return false, "module stopped" end
+        local wrote = pcall(writefile, path, encoded)
+        local readNew, saved = pcall(readfile, path)
+        if not wrote or not readNew or saved ~= encoded then
+            if old then pcall(writefile, path, old) end
+            return false, "save could not be verified"
+        end
+        return true
+    end
+    local saveWorkers = {}
+    local function persistSelection(path, values, label)
+        local worker = saveWorkers[path]
+        if not worker then worker = {}; saveWorkers[path] = worker end
+        worker.pending = table.clone(values)
+        if worker.running then return end
+        worker.running = true
+        task.spawn(function()
+            while worker.pending and not Unloaded do
+                local snapshot = worker.pending
+                worker.pending = nil
+                local called, ok, reason = pcall(saveNameSet, path, snapshot)
+                if (not called or not ok) and not Unloaded and os.clock() >= (lastSaveWarning[path] or 0) then
+                    lastSaveWarning[path] = os.clock() + 5
+                    warn("[Austerity] " .. label .. ": " .. tostring(called and reason or ok))
+                    notify(label, "Local file save failed; current selection is kept for this session")
+                end
+            end
+            worker.running = false
+        end)
+    end
+    local function saveKeptToDisk() return persistSelection(keepFile, keptWeapons, "Keep Weapons") end
+    local function saveFarmToDisk() return persistSelection(farmFile, selectedFarm, "Farm Items") end
 
     local statusLbl, farmSearch, farmGrid, farmCards = nil, nil, nil, {}
     if gFarm.tab and gFarm.tab.Container then
@@ -52597,6 +52709,8 @@ end)()
     local keepFilterGeneration = 0
 
     gKeep:AddLabel("Keep marks items in this script's local selection. Use Store confirmed pickups to request game storage.", true)
+    gKeep:AddLabel("Selections save locally when file access is available. Loading a shared config replaces the current selection.", true)
+    gKeep:AddLabel("Loaded model templates can appear as previews; their names may differ from actual tools.", true)
     gKeep:AddInput("AF_KeepFilter", { Text = "Search keep items", Default = "", Placeholder = "Item name",
         Callback = function()
             keepFilterGeneration += 1
@@ -52733,6 +52847,7 @@ end)()
     local function preparePreviewRetry(row, sample)
         local hasParts = sample and sample:FindFirstChildWhichIsA("BasePart", true) ~= nil or false
         if row.previewSource ~= sample or row.previewHasParts ~= hasParts then
+            if not sample and row.previewSource and row.view then pcall(Config.RenderModelViewport, row.view, nil) end
             row.previewSource, row.previewHasParts, row.nextPreviewAttempt = sample, hasParts, 0
             row.hasModel = false
         end
@@ -52743,10 +52858,13 @@ end)()
         local inv = {}
         for k in pairs(keptWeapons) do inv[k] = { display = k } end
         local function considerKeepTool(item)
-            if not (item and item.Parent and item:IsA("Tool")) then return end
+            if not (item and item.Parent and (item:IsA("Tool") or item:IsA("Model"))) then return end
             local previous = inv[item.Name]
             local hasParts = item:FindFirstChildWhichIsA("BasePart", true) ~= nil
-            if not previous or not previous.sample or (hasParts and not previous.hasParts) then
+            local score = (hasParts and 2 or 0) + (item:IsA("Tool") and 1 or 0)
+            local previousScore = previous and previous.sample
+                and ((previous.hasParts and 2 or 0) + (previous.sample:IsA("Tool") and 1 or 0)) or -1
+            if score > previousScore then
                 inv[item.Name] = { display = toolLabel(item), sample = item, hasParts = hasParts }
             end
         end
@@ -52781,7 +52899,7 @@ end)()
             row.btn.LayoutOrder, row.lbl.Text = index, item.display
             row.btn.Visible = filter == "" or fold(name):find(filter, 1, true) ~= nil
                 or fold(item.display):find(filter, 1, true) ~= nil
-            if item.sample then preparePreviewRetry(row, item.sample) end
+            preparePreviewRetry(row, item.sample)
             if row.btn.Visible and item.sample and not row.hasModel and previewBudget > 0 and now >= (row.nextPreviewAttempt or 0) then
                 previewBudget = previewBudget - 1
                 local ok, rendered = pcall(Config.RenderModelViewport, row.view, item.sample, nil, 32, { fov = 34, zoom = 1.04 })
@@ -52850,14 +52968,19 @@ end)()
 
     local function filterFarmCards()
         if not farmGrid then return end
-        local q = farmSearch and farmSearch.Text:lower():gsub("^%s+", ""):gsub("%s+$", "") or ""
+        local function fold(value)
+            value = tostring(value or "")
+            if type(NeverLose.Lib.LocaleLower) == "function" then return NeverLose.Lib:LocaleLower(value) end
+            return value:lower()
+        end
+        local q = fold(farmSearch and farmSearch.Text):gsub("^%s+", ""):gsub("%s+$", "")
         local names = {}
         for name in pairs(farmCards) do table.insert(names, name) end
         table.sort(names)
         for i, name in ipairs(names) do
             local card = farmCards[name]
             card.btn.LayoutOrder = i
-            card.btn.Visible = (q == "" or name:lower():find(q, 1, true) ~= nil)
+            card.btn.Visible = (q == "" or fold(name):find(q, 1, true) ~= nil)
             styleFarmCard(name, card)
         end
     end
@@ -52886,6 +53009,12 @@ end)()
                          
                         for name in pairs(selectedFarm) do
                             if not farmCards[name] then farmCards[name] = makeFarmCard(name) end
+                        end
+                        for name, card in pairs(farmCards) do
+                            local available = samples[name] ~= nil
+                            local unavailable = type(NeverLose.Lib.Translate) == "function" and NeverLose.Lib:Translate("Unavailable") or "Unavailable"
+                            card.lbl.Text = name .. (available and "" or " [" .. unavailable .. "]")
+                            if not available then preparePreviewRetry(card, nil) end
                         end
                         filterFarmCards()
                     end
@@ -52982,14 +53111,16 @@ end)()
         local sent = pcall(function() remote:FireServer(tool) end)
         if not sent then return false, "store request failed" end
         local deadline = os.clock() + 3
+        local sameNameAppeared = false
         repeat
             if tool.Parent == stored then return true end
             for _, item in ipairs(stored:GetChildren()) do
-                if not before[item] and item.Name == name then return true end
+                if not before[item] and item.Name == name then sameNameAppeared = true end
             end
-            if Unloaded or not T("AF_On") then break end
+            if Unloaded or not T("AF_On") then return false, "farm stopped" end
             task.wait(0.1)
         until os.clock() >= deadline
+        if sameNameAppeared then return false, "matching name appeared; exact item unconfirmed" end
         return false, "storage not confirmed"
     end
 
@@ -53023,6 +53154,47 @@ end)()
         if not (tool and definitions) then return false end
         local definition = definitions[tool.Name] or definitions[toolLabel(tool)]
         return type(definition) == "table" and definition.Pistol == true
+    end
+
+    showFarmDiagnostics = function()
+        if Unloaded then return end
+        local ok, report = pcall(function()
+            ensureGroundTracking()
+            local definitions = getPistolConfig()
+            local scanned, ground, selected, pistols = 0, 0, 0, 0
+            for tool in pairs(Ground.known) do
+                scanned += 1
+                if scanned > 2048 then break end
+                if isGroundTool(tool) then
+                    ground += 1
+                    if farmToolSelected(tool) then selected += 1 end
+                    if isConfiguredPistol(tool, definitions) then pistols += 1 end
+                end
+            end
+            local events = svc("ReplicatedStorage"):FindFirstChild("Events")
+            local store = events and events:FindFirstChild("Store")
+            local fields = {
+                "enabled=" .. tostring(T("AF_On")), "selected=" .. tostring(countSelected()),
+                "auto_store=" .. tostring(T("AF_AutoStore")), "keep_only=" .. tostring(T("AF_StoreKeptOnly")),
+                "indexed_ground=" .. tostring(ground) .. (scanned > 2048 and "+" or ""),
+                "matched_in_sample=" .. tostring(selected), "pistol_config_ready=" .. tostring(definitions ~= nil),
+                "pistols_in_sample=" .. (definitions and tostring(pistols) or "unknown"),
+                "touch=" .. tostring(type(firetouchinterest) == "function"),
+                "prompt=" .. tostring(type(fireproximityprompt) == "function"),
+                "click=" .. tostring(type(fireclickdetector) == "function"),
+                "stored=" .. tostring(LP:FindFirstChild("Stored") ~= nil),
+                "store_event=" .. tostring(store ~= nil and store:IsA("RemoteEvent")),
+            }
+            return table.concat(fields, ", ")
+        end)
+        if Unloaded then return end
+        if not ok then
+            warn("[Austerity farm diagnostics] " .. tostring(report))
+            notify("Auto farm diagnostics", "Diagnostics failed; see console")
+            return
+        end
+        print("[Austerity farm diagnostics] " .. report)
+        notify("Auto farm diagnostics", report)
     end
 
      
@@ -53099,8 +53271,12 @@ end)()
                                 lastFarmFailureUntil = os.clock() + 3
                                 setFarmStatus(lastFarmFailure, MUTED)
                             elseif T("AF_AutoStore") and not Unloaded and T("AF_On") then
-                                local stored, why = storePickedTool(picked)
-                                setFarmStatus(stored and ("Stored: " .. tName) or ("Store: " .. tostring(why)), stored and GREEN or MUTED)
+                                if isKeptForStore(picked.Name, T("AF_StoreKeptOnly"), keptWeapons) then
+                                    local stored, why = storePickedTool(picked)
+                                    setFarmStatus(stored and ("In Stored: " .. tName) or ("Store: " .. tostring(why)), stored and GREEN or MUTED)
+                                else
+                                    setFarmStatus("Picked; not marked Keep: " .. tName, MUTED)
+                                end
                             end
                             if picked and not Unloaded and T("AF_On") and T("AF_Return") and Config.GetSafeSpot then
                                 local home = Config.GetSafeSpot()
