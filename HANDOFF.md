@@ -1,5 +1,13 @@
 # Austerity: auto arrest and wanted-player teleport
 
+## Latest work: Triggerbot discovery and screenshot audit
+
+Starting from `416644bcc92561ca34ee397e590407fdab039a4f`, the Home quick controls gained buttons to open the existing Triggerbot and Auto Combat sections. These use the existing search index and do not create duplicate combat systems. References to the old Keybind tab in relevant instructions were corrected to `Controls / Mobile buttons`, with Russian labels for the relevant controls.
+
+Triggerbot is in `Aim assist → Triggerbot`. A diagnostics button reports the current detected input mode, whether an equipped gun and ammunition metadata were recognized, and whether the touch callbacks are available. The diagnostics does not fire or prove that a later shot will work. On touch, these callbacks depend on executor upvalue access and a compatible game client. Game source evidence is in `readyall(1).zip`, `ReplicatedStorage/0285_Controller.ModuleScript.lua` (tool and touch firing handlers) and `0281_HUD.ModuleScript.lua` (touch callbacks).
+
+`FEATURE_MATRIX.md` records screenshot features found in source and the parts that remain unconfirmed. It does not claim screenshot parity or game testing. `../.luau-build/luau-compile --null -O0 austerity.lua` and `-O1` passed with exit 0. Temporary mocked tests passed three quick-navigation scenarios and six Triggerbot-diagnostic scenarios. No actual PC, mobile or game runtime was available.
+
 ## Latest work: search and tracers
 
 The user asked to continue the wider Austerity work. Starting from commit `9de6e377f2b5aaf33b68cbf8aa0b3f1e820a72ec`, the feature search was extended to include text inputs and nested buttons. Text inputs now have a persistent label, a larger touch target, and participate in native page search ordering/filtering. Quick search matches multiple words across the name, translated name, path and flag, reports an empty result, and includes quick entries for wanted follow, experimental auto arrest and the active-functions list. UI behavior still requires live testing on phone and PC.

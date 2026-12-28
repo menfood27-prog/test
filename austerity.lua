@@ -19942,7 +19942,7 @@ Reload Stickers	Обновить стикеры
 Remove binding	Удалить привязку
 Remove button	Удалить кнопку
 Remove selected exclusion	Убрать выбранное исключение
-Respawn has a PC Keybind & Mobile Touch Button in the Keybind tab.	Для возрождения доступны клавиша на ПК и кнопка на телефоне.
+Respawn has a PC keybind and mobile button in Controls.	Для возрождения доступны клавиша на ПК и кнопка на телефоне во вкладке «Управление».
 Restore all deleted parts	Восстановить удалённые детали
 Restores game settings when aim is disabled or the hub unloads.	Восстанавливает игровые настройки при отключении или выгрузке меню.
 Right Shift toggles the menu. Use the Austerity mobile button on touch devices.	Right Shift открывает меню. На телефоне используйте кнопку Austerity.
@@ -20001,6 +20001,7 @@ Other	Другие
 All	Все
 Always	Всегда
 Right mouse held	Удержание правой кнопки мыши
+Hold shortcut	Удержание кнопки
 Random	Случайно
 Standing	Стоя
 Walking	Ходьба
@@ -20108,6 +20109,9 @@ Reload speed multiplier	Множитель скорости перезарядк
 Adjust range (client)	Изменить дальность (клиент)
 Range multiplier	Множитель дальности
 Triggerbot (mouse / gamepad)	Триггербот (мышь / геймпад)
+Triggerbot	Триггербот
+Ragebot (camera + trigger)	Автобой (камера и триггер)
+Auto combat (camera and fire)	Автобой (камера и стрельба)
 Triggerbot enabled	Включить триггербот
 Trigger targets	Цели триггербота
 Trigger body part	Часть тела для триггербота
@@ -20245,6 +20249,23 @@ Save held item (in hands)	Сохранить предмет в руках
 Remove held item from saved	Убрать предмет из сохранённых
 Hold a weapon/item in your hands and press Save to keep it protected.	Возьмите предмет в руки и нажмите «Сохранить».
 Quick Controls (Most Used)	Быстрые настройки
+Open Triggerbot settings	Открыть настройки триггербота
+Open Auto Combat settings	Открыть настройки автобоя
+Triggerbot diagnostics	Диагностика триггербота
+Aim / trigger hold	Удержание прицела / триггера
+Input mode	Режим ввода
+Touch	Сенсорный экран
+PC/gamepad	ПК / геймпад
+No recognized equipped gun with valid ammo metadata	Оружие с данными о патронах не обнаружено в руках
+Gun recognized, but ammo is empty or unavailable	Оружие найдено, но патроны закончились или недоступны
+Touch callbacks found; firing not tested	Мобильные функции найдены; выстрел не проверен
+Touch callbacks unavailable; check executor and game version	Мобильные функции недоступны; проверь исполнитель и версию игры
+Gun recognized; firing not tested	Оружие найдено; выстрел не проверен
+Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.	Мобильной стрельбе нужны функции исполнителя и подходящие функции Guns.Client.HUD; без них она не работает.
+If no focus API is available, interact with the game once after focusing it.	Если проверка фокуса недоступна, после возврата в игру коснись экрана или нажми клавишу.
+Selected player is chosen in the Players tab; team checks still apply.	Игрок выбирается во вкладке Players; проверка команды продолжает действовать.
+On touch, choose Always or Hold shortcut; add the hold button in Controls / Mobile buttons.	На телефоне выбери Always или Hold shortcut; кнопку удержания добавь в «Управление / Кнопки телефона».
+Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Controls / Mobile buttons.	Нужно взять оружие и открыть игровое окно. На телефоне выбери Always или Hold shortcut; кнопку добавь в «Управление / Кнопки телефона».
 Quick Feature Search	Быстрый поиск функций
 Quick target by avatar:	Быстрый выбор цели по аватару:
 Select a feature, press Bind, then press a key or mouse button. Escape cancels. Close the menu to use binds.	Выберите функцию, нажмите привязку и нужную клавишу. Escape отменяет выбор.
@@ -47874,7 +47895,7 @@ do
     settings:AddToggle("AA_PingComp", { Text = "Add ping to prediction", Default = false })
     settings:AddToggle("AA_OnlyArmed", { Text = "Only while armed", Default = false })
     settings:AddToggle("AA_PauseMenu", { Text = "Pause while hub menu is open", Default = true })
-    settings:AddLabel("On touch, choose Always or Hold shortcut; add the hold button in Keybind.")
+    settings:AddLabel("On touch, choose Always or Hold shortcut; add the hold button in Controls / Mobile buttons.")
     filters:AddToggle("AA_Wall", { Text = "Visible targets only", Default = true })
     filters:AddToggle("AA_Team", { Text = "Team check", Default = false })
     filters:AddToggle("AA_Forcefield", { Text = "Ignore forcefields", Default = true })
@@ -50564,7 +50585,7 @@ end)()
     group:AddSlider("TB_Interval", { Text = "Shot interval", Default = 0.25, Min = 0.1, Max = 2, Rounding = 2, Suffix = " s" })
     group:AddSlider("TB_ShotChance", { Text = "Chance to shoot", Default = 100, Min = 0, Max = 100, Rounding = 0, Suffix = "%" })
     group:AddSlider("TB_Distance", { Text = "Maximum trigger distance", Default = 300, Min = 10, Max = 1000, Rounding = 0 })
-    group:AddLabel("Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Keybind.", true)
+    group:AddLabel("Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Controls / Mobile buttons.", true)
     group:AddLabel("Touch firing requires executor upvalue inspection and the matching Guns.Client.HUD callbacks; unavailable callbacks disable touch firing.", true)
     group:AddLabel("If no focus API is available, interact with the game once after focusing it.", true)
     group:AddLabel("Selected player is chosen in the Players tab; team checks still apply.", true)
@@ -50839,6 +50860,29 @@ end)()
         if not T("RB_On") and O("TB_Activation") == "Hold shortcut" and not Config.AimHoldActive() then return false end
         return touchMode() or not UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
     end
+    group:AddButton({ Text = "Triggerbot diagnostics", Func = function()
+        local tool = equippedGun(true)
+        local mode = touchMode() and "Touch" or "PC/gamepad"
+        local detail
+        if not tool then
+            detail = "No recognized equipped gun with valid ammo metadata"
+        elseif equippedGun() ~= tool then
+            detail = "Gun recognized, but ammo is empty or unavailable"
+        elseif mode == "Touch" then
+            local ok, callbacks, state = pcall(resolveGunCallbacks, tool)
+            detail = ok and callbacks and state and "Touch callbacks found; firing not tested"
+                or "Touch callbacks unavailable; check executor and game version"
+        else
+            detail = "Gun recognized; firing not tested"
+        end
+        local function translated(value)
+            if type(NeverLose.Lib.Translate) == "function" then return NeverLose.Lib:Translate(value) end
+            return value
+        end
+        local message = translated("Input mode") .. ": " .. translated(mode) .. " | " .. translated(detail)
+        print("[Austerity Triggerbot] " .. message)
+        notify("Triggerbot diagnostics", message)
+    end })
     track(RunService.Heartbeat:Connect(function()
         local now = os.clock()
         if held and (now >= releaseAt or held.Parent ~= LP.Character or not canRun()) then releaseHeld() end
@@ -52770,7 +52814,7 @@ end)()
     gLife:AddSlider("EX_DeathDelay", { Text = "Return delay after spawn", Default = 0.6, Min = 0.1, Max = 3.0, Rounding = 1, Suffix = " s" })
     gLife:AddToggle("EX_AntiSit", { Text = "Anti-Sit (block random seats)", Default = false })
     gLife:AddToggle("EX_AntiVoid", { Text = "Anti-Void (save from falling)", Default = true })
-    gLife:AddLabel("Respawn has a PC Keybind & Mobile Touch Button in the Keybind tab.", true)
+    gLife:AddLabel("Respawn has a PC keybind and mobile button in Controls.", true)
 
      
     gMove:AddToggle("EX_InfJump", { Text = "Infinite Jump (mid-air)", Default = false })
@@ -53565,6 +53609,21 @@ end)()
         pcall(function() gQuick.tab:Resize() end)
     end
     gQuick:AddToggle("HM_ArrayList", { Text = "Show Active Modules HUD (top-right)", Default = false })
+    local function openQuickSettings(flag)
+        for _, item in pairs(NeverLose.SearchIndex) do
+            if item.flag == flag and item.kind == "toggle" and type(item.open) == "function" then
+                local section = type(item.path) == "string" and item.path:match("([^/]+)$") or nil
+                section = section and section:match("^%s*(.-)%s*$") or item.term
+                local ok = pcall(item.open, section)
+                if not ok then notify("Quick controls", "Could not open settings") end
+                return ok
+            end
+        end
+        notify("Quick controls", "Settings are unavailable")
+        return false
+    end
+    gQuick:AddButton({ Text = "Open Triggerbot settings", Func = function() openQuickSettings("TB_On") end })
+    gQuick:AddButton({ Text = "Open Auto Combat settings", Func = function() openQuickSettings("RB_On") end })
     gQuick:AddButton({ Text = "Instant Respawn", Func = function() if Config.Actions.Respawn then Config.Actions.Respawn() end end })
     gQuick:AddButton({ Text = "Panic / Legit Mode", Func = function() if Config.Actions.Panic then Config.Actions.Panic() end end })
 
