@@ -19523,6 +19523,18 @@ Weapon appearance	Внешний вид оружия
 Item farming	Фарм предметов
 Object actions	Действия с объектами
 Jobs and rewards	Работа и награды
+Bus route	Маршрут автобуса
+Route information	Сведения о маршруте
+Start bus route	Начать маршрут автобуса
+End bus route	Завершить маршрут автобуса
+Sync bus route	Обновить маршрут автобуса
+Restart completed bus route	Повторять завершённый маршрут
+Show bus route status	Показать состояние маршрута
+Bus route diagnostics	Диагностика маршрута автобуса
+After the game reports completion, requests a new route once while you are driving a bus.	После завершения маршрута один раз запрашивает новый, если вы за рулём автобуса.
+Sync an active route or start one manually before using restart.	Перед повтором обновите активный маршрут или начните его вручную.
+Uses the game's own route and markers. This does not drive the bus.	Используются маршрут и метки игры. Автобус нужно вести самостоятельно.
+Route state comes from the game. A sent request is not proof of completion or earnings.	Состояние приходит из игры. Отправка запроса не подтверждает завершение или заработок.
 One-time reward	Разовая награда
 Change job	Сменить профессию
 Bail	Залог
@@ -45782,7 +45794,7 @@ local Tabs = (function()
     local actions = Window:AddGroup("ACTIONS", "navigation", {
         { Name = "Players", Icon = "users" }, { Name = "Step TP", Icon = "navigation" },
         { Name = "Item farming", Icon = "package" }, { Name = "Object actions", Icon = "box" },
-        { Name = "Jobs and rewards", Icon = "briefcase" },
+        { Name = "Jobs and rewards", Icon = "briefcase" }, { Name = "Bus route", Icon = "navigation" },
     })
     local visualTools = Window:AddGroup("VISUAL TOOLS", "eye", {
         { Name = "Object ESP", Icon = "eye" }, { Name = "Bullet tracers", Icon = "crosshair" },
@@ -45795,7 +45807,7 @@ local Tabs = (function()
     return {
         Home=home, Settings=adaptExistingTab(utilities.Movement), Keybind=adaptExistingTab(utilities.Controls),
         StepTp=adaptExistingTab(actions["Step TP"]), Farm=adaptExistingTab(actions["Item farming"]), Objects=adaptExistingTab(actions["Object actions"]),
-        Economy=adaptExistingTab(actions["Jobs and rewards"]),
+        Economy=adaptExistingTab(actions["Jobs and rewards"]), Bus=adaptExistingTab(actions["Bus route"]),
         Tp=adaptExistingTab(actions.Players), Esp=adaptExistingTab(SaladTabs.Visuals.ESP),
         World=adaptExistingTab(SaladTabs.Visuals.World), Visuals=adaptExistingTab(SaladVisualPage),
         Interface=adaptExistingTab(SaladTabs.Visuals.Interface), Extras=adaptExistingTab(utilities.Extras), Assist=adaptExistingTab(combat["Aim assist"]),
@@ -46101,6 +46113,198 @@ end
             if T("EC_AutoBail") then requestBail(true) end
             task.wait(2)
         end
+    end)
+end)()
+
+;(function()
+    -- readyall(2).zip SHA-256 d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c.
+    -- PlayerGui/0009_BusRoute.ModuleScript.lua:24,127-152,208-240; ReplicatedStorage/0297_Config.ModuleScript.lua:4-16.
+    -- Archive build and live server behavior are unknown.
+    local binding = { bus="Bus", remotes="Remotes", route="Route", state="State", config="Config", inCar="InCar", seat="DriveSeat" }
+    local storage = svc("ReplicatedStorage")
+    local controls = Tabs.Bus:AddLeftGroupbox("Bus route", "navigation")
+    local info = Tabs.Bus:AddRightGroupbox("Route information", "info")
+    local stateEvent, stateConnection, routeState, pending, busy = nil, nil, nil, nil, false
+    local epoch, invocation, configModule, configApi, loading, nextProbe = 0, 0, nil, nil, nil, 0
+    local autoGeneration = 0
+    local function cancelAuto() pending = nil; autoGeneration += 1 end
+    local function resolve()
+        local bus = storage:FindFirstChild(binding.bus)
+        local folder = bus and bus:FindFirstChild(binding.remotes)
+        local route = folder and folder:FindFirstChild(binding.route)
+        local event = folder and folder:FindFirstChild(binding.state)
+        local config = bus and bus:FindFirstChild(binding.config)
+        if not (route and route:IsA("RemoteFunction")) then route = nil end
+        if not (event and event:IsA("RemoteEvent")) then event = nil end
+        if not (config and config:IsA("ModuleScript")) then config = nil end
+        return route, event, config
+    end
+    local function textValue(value, limit)
+        if type(value) ~= "string" or #value > limit then return nil end
+        return value
+    end
+    local function snapshot(data)
+        if type(data) ~= "table" then return nil end
+        local reason = textValue(data.Reason, 128)
+        if data.Active ~= true and data.Active ~= false and not (data.Active == nil and reason) then return nil end
+        local result = { active=data.Active == true, reason=reason, phase=textValue(data.Phase, 128),
+            name=textValue(data.Name, 128), number=type(data.Number) == "string" and textValue(data.Number, 32) or nil }
+        if type(data.Index) == "number" and data.Index == math.floor(data.Index) and data.Index >= 1 and data.Index <= 256
+            and type(data.Stops) == "table" and #data.Stops <= 256 and data.Index <= #data.Stops then
+            result.index, result.total = data.Index, #data.Stops
+            result.stop = textValue(data.Stops[data.Index], 128)
+        end
+        return result
+    end
+    local function primeConfig()
+        local _, _, module = resolve()
+        if not module then configModule, configApi = nil, nil; return nil end
+        if module == configModule and configApi then return configApi end
+        if loading ~= module and os.clock() >= nextProbe then
+            loading, nextProbe = module, os.clock() + 5
+            task.spawn(function()
+                local ok, value = pcall(require, module)
+                if loading == module then loading = nil end
+                local _, _, current = resolve()
+                if not Unloaded and current == module and ok and type(value) == "table" and type(value.IsBus) == "function" then
+                    configModule, configApi = module, value
+                end
+            end)
+        end
+        return nil
+    end
+    local function driver()
+        local config = primeConfig()
+        if not config then return false, "Bus config not ready" end
+        local character = LP.Character
+        local human = character and character:FindFirstChildOfClass("Humanoid")
+        local inCar = character and character:FindFirstChild(binding.inCar)
+        if not (human and human.Health > 0 and inCar and inCar:IsA("ObjectValue")) then return false, "Driver state unavailable" end
+        local vehicle = inCar.Value
+        local ok, isBus = pcall(config.IsBus, vehicle)
+        local seat = vehicle and vehicle:FindFirstChild(binding.seat)
+        if not (ok and isBus == true and seat and seat:IsA("VehicleSeat") and seat.Occupant == human
+            and seat:IsDescendantOf(Workspace)) then return false, "Sit in a bus driver seat" end
+        return true
+    end
+    local function bindState()
+        local _, event = resolve()
+        if event == stateEvent then return end
+        epoch += 1
+        if stateConnection then stateConnection:Disconnect(); stateConnection = nil end
+        stateEvent, routeState, pending = event, nil, nil
+        if event then
+            local boundEpoch = epoch
+            stateConnection = event.OnClientEvent:Connect(function(data)
+                if Unloaded or stateEvent ~= event or epoch ~= boundEpoch then return end
+                local nextState = snapshot(data)
+                if not nextState then return end
+                local wasActive = routeState and routeState.active == true
+                routeState = nextState
+                if nextState.active then pending = nil
+                elseif nextState.reason == "Complete" then
+                    if wasActive and T("BT_AutoRestart") then
+                        pending = { epoch=boundEpoch, after=os.clock()+1, expires=os.clock()+15 }
+                    end
+                else pending = nil end
+            end)
+        end
+    end
+    local function request(action, automatic)
+        if Unloaded or busy then return false end
+        bindState()
+        local route = resolve()
+        if not route then if not automatic then notify("Bus", "Route request unavailable") end; return false end
+        if automatic then
+            if not T("BT_AutoRestart") or not pending or pending.epoch ~= epoch or not routeState or routeState.active then return false end
+            local expectedPending, expectedState = pending, routeState
+            local allowed, why = driver()
+            if Unloaded or busy or not T("BT_AutoRestart") or pending ~= expectedPending or routeState ~= expectedState
+                or epoch ~= expectedPending.epoch or resolve() ~= route then return false end
+            if not allowed then notify("Bus", "Auto restart stopped: " .. why); pending = nil; return false end
+        end
+        busy, invocation = true, invocation + 1
+        local token, requestEpoch, requestState, requestGeneration = invocation, epoch, routeState, autoGeneration
+        task.spawn(function()
+            if Unloaded or resolve() ~= route then busy = false; return end
+            if automatic then
+                local allowed = driver()
+                if not allowed or Unloaded or not T("BT_AutoRestart") or epoch ~= requestEpoch or routeState ~= requestState
+                    or autoGeneration ~= requestGeneration or resolve() ~= route then
+                    busy = false
+                    if not Unloaded then notify("Bus", "Auto restart cancelled: route or driver changed") end
+                    return
+                end
+            end
+            local ok, accepted, reason = pcall(function() return route:InvokeServer(action) end)
+            if invocation ~= token then return end
+            busy = false
+            if Unloaded then return end
+            local currentRoute = resolve()
+            if currentRoute ~= route then notify("Bus", "Route connection changed; result unknown"); return end
+            if not ok then notify("Bus", action .. " request failed")
+            elseif accepted == false or (accepted == nil and reason ~= nil) then
+                local message = textValue(reason, 160)
+                notify("Bus", action .. " rejected" .. (message and (": " .. message) or ""))
+            else notify("Bus", action .. " request returned; check route status") end
+        end)
+        task.delay(10, function()
+            if not Unloaded and busy and invocation == token then notify("Bus", action .. " is still waiting for the server") end
+        end)
+        return true
+    end
+    controls:AddButton({ Text="Start bus route", Func=function() cancelAuto(); if busy then notify("Bus", "Another request is pending") else request("Start", false) end end })
+    controls:AddButton({ Text="End bus route", Func=function() cancelAuto(); if busy then notify("Bus", "Another request is pending") else request("End", false) end end })
+    controls:AddButton({ Text="Sync bus route", Func=function() if busy then notify("Bus", "Another request is pending") else request("Sync", false) end end })
+    controls:AddToggle("BT_AutoRestart", { Text="Restart completed bus route", Default=false, Callback=function(value)
+        if not value then cancelAuto() end
+    end })
+    controls:AddLabel("After the game reports completion, requests a new route once while you are driving a bus.", true)
+    controls:AddLabel("Sync an active route or start one manually before using restart.", true)
+    controls:AddLabel("Uses the game's own route and markers. This does not drive the bus.", true)
+    info:AddButton({ Text="Show bus route status", Func=function()
+        local state = routeState
+        local message
+        if not state then message = "No route state observed; press Sync bus route"
+        elseif not state.active then message = "Inactive: " .. (state.reason or "reason unknown")
+        else
+            local number = state.number and (" " .. state.number) or ""
+            local progress = state.index and (" (" .. state.index .. "/" .. state.total .. ")") or ""
+            message = "Route" .. number .. ": " .. (state.stop or "stop unknown") .. progress .. "; " .. (state.phase or "phase unknown")
+        end
+        print("[Austerity bus] " .. message)
+        notify("Bus", message)
+    end })
+    info:AddButton({ Text="Bus route diagnostics", Func=function()
+        bindState()
+        local route, event = resolve()
+        local allowed, why = driver()
+        local message = "route=" .. tostring(route ~= nil) .. ", state=" .. tostring(event ~= nil)
+            .. ", observed=" .. tostring(routeState ~= nil) .. ", driver=" .. tostring(allowed)
+            .. (why and (" (" .. why .. ")") or "") .. ", request_pending=" .. tostring(busy)
+            .. ", auto_restart_pending=" .. tostring(pending ~= nil)
+        print("[Austerity bus diagnostics] " .. message)
+        notify("Bus diagnostics", message)
+    end })
+    info:AddLabel("Route state comes from the game. A sent request is not proof of completion or earnings.", true)
+    task.spawn(function()
+        while not Unloaded do
+            bindState()
+            primeConfig()
+            if pending then
+                if not T("BT_AutoRestart") or pending.epoch ~= epoch then pending = nil
+                elseif os.clock() >= pending.expires then pending = nil; notify("Bus", "Auto restart expired")
+                elseif os.clock() >= pending.after and not busy then
+                    local attempted = request("Start", true)
+                    if attempted then pending = nil end
+                end
+            end
+            task.wait(0.5)
+        end
+    end)
+    table.insert(Cleanup, function()
+        pending = nil
+        if stateConnection then stateConnection:Disconnect(); stateConnection = nil end
     end)
 end)()
 
