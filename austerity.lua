@@ -55073,6 +55073,8 @@ end)()
     }
     local searchRows = {}
     local searchBox = nil
+    local searchAliases = {}
+    for _, item in ipairs(searchCatalog) do searchAliases[item.id] = item end
     local function searchTranslate(value)
         value = tostring(value or "")
         if type(NeverLose.Lib.Translate) == "function" then
@@ -55098,12 +55100,30 @@ end)()
         return string.lower(value)
     end
     local function searchMatch(item, query)
+        local alias = searchAliases[item.flag]
         local haystack = searchFold(table.concat({ item.name or "", searchTranslate(item.name), item.path or "",
-            translatedSearchPath(item.path), item.flag or "" }, " "))
+            translatedSearchPath(item.path), item.flag or "", alias and alias.name or "",
+            alias and searchTranslate(alias.name) or "", alias and alias.tag or "" }, " "))
         for word in query:gmatch("%S+") do
             if not haystack:find(word, 1, true) then return false end
         end
         return true
+    end
+    local function searchRank(item, query)
+        local alias = searchAliases[item.flag]
+        local names = { item.name or "", searchTranslate(item.name), alias and alias.name or "",
+            alias and searchTranslate(alias.name) or "" }
+        local rank = 3
+        for _, name in ipairs(names) do
+            name = searchFold(name)
+            if name == query then return 0 end
+            if name:sub(1, #query) == query then
+                rank = math.min(rank, 1)
+            elseif name:find(query, 1, true) then
+                rank = math.min(rank, 2)
+            end
+        end
+        return rank
     end
     if gSearch.tab and gSearch.tab.Container then
         gSearch:AddLabel("Tap a result to open its settings. Use Quick Controls to switch functions on or off.", true)
@@ -55175,11 +55195,13 @@ end)()
             if q == "" then return end
             local found = {}
             for _, item in pairs(NeverLose.SearchIndex) do
-                if searchMatch(item, q) then found[#found + 1] = item end
+                if searchMatch(item, q) then found[#found + 1] = { item = item, rank = searchRank(item, q) } end
             end
             table.sort(found, function(a, b)
-                if a.path == b.path then return a.name < b.name end
-                return a.path < b.path
+                if a.rank ~= b.rank then return a.rank < b.rank end
+                if a.item.path ~= b.item.path then return a.item.path < b.item.path end
+                if a.item.name ~= b.item.name then return a.item.name < b.item.name end
+                return a.item.flag < b.item.flag
             end)
             if #found == 0 then
                 local empty = Instance.new("TextLabel")
@@ -55190,7 +55212,7 @@ end)()
                 matches[#matches + 1] = empty
             end
             for i = 1, math.min(#found, 60) do
-                local item = found[i]
+                local item = found[i].item
                 local button = Instance.new("TextButton")
                 button.LayoutOrder, button.Size, button.Text = i, UDim2.new(1, -6, 0, IS_MOBILE and 46 or 42), ""
                 button.BackgroundColor3, button.BorderSizePixel, button.AutoButtonColor = SURF, 0, true
@@ -55198,6 +55220,8 @@ end)()
                 label.BackgroundTransparency, label.Position, label.Size = 1, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 18)
                 label.Font, label.TextSize, label.TextColor3, label.TextXAlignment = Enum.Font.GothamMedium, 11, WHITE, Enum.TextXAlignment.Left
                 local shown = searchTranslate(item.name)
+                local alias = searchAliases[item.flag]
+                if alias and alias.name ~= item.name then shown = searchTranslate(alias.name) .. " — " .. shown end
                 label.TextTruncate, label.Text, label.Parent = Enum.TextTruncate.AtEnd, shown .. " (" .. searchTranslate(item.kind) .. ")", button
                 local path = Instance.new("TextLabel")
                 path.BackgroundTransparency, path.Position, path.Size = 1, UDim2.fromOffset(8, 21), UDim2.new(1, -16, 0, 16)
