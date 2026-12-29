@@ -20380,6 +20380,10 @@ Selected player is chosen in the Players tab; team checks still apply.	Игро�
 On touch, choose Always or Hold shortcut; add the hold button in Controls / Mobile buttons.	На телефоне выбери Always или Hold shortcut; кнопку удержания добавь в «Управление / Кнопки телефона».
 Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Controls / Mobile buttons.	Нужно взять оружие и открыть игровое окно. На телефоне выбери Always или Hold shortcut; кнопку добавь в «Управление / Кнопки телефона».
 Quick Feature Search	Быстрый поиск функций
+Favorite features	Избранные функции
+Use the star beside a search result to add or remove a favorite.	Нажми звезду рядом с результатом поиска, чтобы добавить или убрать избранное.
+No favorite features yet	Избранных функций пока нет
+Maximum of 20 favorites	Можно добавить не более 20 функций
 Tap a result to open its settings. Use Quick Controls to switch functions on or off.	Нажми на результат, чтобы открыть его настройки. Для включения и выключения используй быстрые кнопки.
 Search any feature (fly, esp, heal...)	Поиск функции (полёт, ESP, лечение...)
 No matches; try a shorter or different search.	Ничего не найдено. Попробуй другое или более короткое название.
@@ -54933,6 +54937,7 @@ end)()
 
     local gQuick = Tabs.Home:AddLeftGroupbox("Quick Controls (Most Used)", "zap")
     local gPres = Tabs.Home:AddLeftGroupbox("One-Tap Presets", "sliders")
+    local gFavorites = Tabs.Home:AddRightGroupbox("Favorite features", "star")
     local gSearch = Tabs.Home:AddRightGroupbox("Quick Feature Search", "search")
 
      
@@ -55075,6 +55080,63 @@ end)()
     local searchBox = nil
     local searchAliases = {}
     for _, item in ipairs(searchCatalog) do searchAliases[item.id] = item end
+    local favoriteFlags, favoriteStars = {}, {}
+    local refreshFavorites = function() end
+    local function favoriteContains(flag)
+        return table.find(favoriteFlags, flag) ~= nil
+    end
+    local function validFavoriteData(data)
+        if type(data) ~= "table" or data.version ~= 1 or type(data.flags) ~= "table" then return false end
+        local count, seen = 0, {}
+        for index, flag in pairs(data.flags) do
+            count += 1
+            if count > 20 or type(index) ~= "number" or index < 1 or index > 20 or index % 1 ~= 0
+                or type(flag) ~= "string" or #flag < 1 or #flag > 128 or seen[flag] then return false end
+            seen[flag] = true
+        end
+        for i = 1, count do if data.flags[i] == nil then return false end end
+        return true
+    end
+    local function refreshFavoriteStars()
+        for i = #favoriteStars, 1, -1 do
+            local star = favoriteStars[i]
+            if not star.button.Parent then
+                table.remove(favoriteStars, i)
+            else
+                star.button.Text = favoriteContains(star.flag) and "★" or "☆"
+            end
+        end
+    end
+    local function toggleFavorite(flag)
+        local index = table.find(favoriteFlags, flag)
+        if index then
+            table.remove(favoriteFlags, index)
+        elseif #favoriteFlags < 20 then
+            table.insert(favoriteFlags, flag)
+        else
+            notify("Favorite features", "Maximum of 20 favorites")
+            return
+        end
+        refreshFavorites()
+        refreshFavoriteStars()
+    end
+    Config.RegisterConfigData("integrated_favorite_features", function()
+        return { version = 1, flags = table.clone(favoriteFlags) }
+    end, function(data)
+        favoriteFlags = table.clone(data.flags)
+        refreshFavorites()
+        refreshFavoriteStars()
+    end, validFavoriteData)
+    local function addFavoriteStar(parent, flag)
+        local star = Instance.new("TextButton")
+        star.AnchorPoint, star.Position, star.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, 40, 1, 0)
+        star.BackgroundColor3, star.BorderSizePixel, star.TextColor3 = SURF, 0, WHITE
+        star.Font, star.TextSize = Enum.Font.GothamMedium, 20
+        star.Text = favoriteContains(flag) and "★" or "☆"
+        star.Parent = parent
+        star.Activated:Connect(function() toggleFavorite(flag) end)
+        favoriteStars[#favoriteStars + 1] = { button = star, flag = flag }
+    end
     local function searchTranslate(value)
         value = tostring(value or "")
         if type(NeverLose.Lib.Translate) == "function" then
@@ -55125,6 +55187,55 @@ end)()
         end
         return rank
     end
+    if gFavorites.tab and gFavorites.tab.Container then
+        gFavorites:AddLabel("Use the star beside a search result to add or remove a favorite.", true)
+        local list = Instance.new("ScrollingFrame")
+        list.Size, list.BackgroundTransparency, list.BorderSizePixel = UDim2.new(1, 0, 0, 140), 1, 0
+        list.ScrollBarThickness, list.CanvasSize, list.AutomaticCanvasSize = 3, UDim2.new(), Enum.AutomaticSize.Y
+        list.Parent = gFavorites.tab.Container
+        local layout = Instance.new("UIListLayout")
+        layout.Padding, layout.SortOrder, layout.Parent = UDim.new(0, 4), Enum.SortOrder.LayoutOrder, list
+        refreshFavorites = function()
+            for _, child in ipairs(list:GetChildren()) do if child ~= layout then child:Destroy() end end
+            if #favoriteFlags == 0 then
+                local empty = Instance.new("TextLabel")
+                empty.Size, empty.BackgroundTransparency = UDim2.new(1, -6, 0, 32), 1
+                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, 11, MUTED
+                empty.Text = searchTranslate("No favorite features yet")
+                empty.Parent = list
+            end
+            for i, flag in ipairs(favoriteFlags) do
+                local item
+                for _, candidate in pairs(NeverLose.SearchIndex) do
+                    if candidate.flag == flag and candidate.kind == "toggle" then item = candidate; break end
+                end
+                local alias = searchAliases[flag]
+                local row = Instance.new("Frame")
+                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 32), 1
+                row.Parent = list
+                local open = Instance.new("TextButton")
+                open.Size, open.BackgroundColor3, open.BorderSizePixel = UDim2.new(1, -44, 1, 0), SURF, 0
+                open.Font, open.TextSize, open.TextColor3 = Enum.Font.Code, 11, WHITE
+                open.TextTruncate = Enum.TextTruncate.AtEnd
+                local name = alias and searchTranslate(alias.name) or (item and searchTranslate(item.name)) or flag
+                if not alias and item then
+                    local section = item.path:match("([^/]+)$") or ""
+                    section = section:match("^%s*(.-)%s*$") or section
+                    if section ~= "" then name ..= " · " .. searchTranslate(section) end
+                end
+                open.Text = name
+                open.Parent = row
+                open.Activated:Connect(function() Config.OpenFeatureSettings(flag, true) end)
+                local remove = Instance.new("TextButton")
+                remove.AnchorPoint, remove.Position, remove.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, 40, 1, 0)
+                remove.BackgroundColor3, remove.BorderSizePixel, remove.TextColor3 = SURF, 0, WHITE
+                remove.Font, remove.TextSize, remove.Text, remove.Parent = Enum.Font.GothamMedium, 20, "×", row
+                remove.Activated:Connect(function() toggleFavorite(flag) end)
+            end
+        end
+        refreshFavorites()
+        pcall(function() gFavorites.tab:Resize() end)
+    end
     if gSearch.tab and gSearch.tab.Container then
         gSearch:AddLabel("Tap a result to open its settings. Use Quick Controls to switch functions on or off.", true)
         local wrap = Instance.new("Frame")
@@ -55160,8 +55271,11 @@ end)()
         local lay = Instance.new("UIListLayout"); lay.Padding, lay.SortOrder, lay.Parent = UDim.new(0, 4), Enum.SortOrder.LayoutOrder, sf
 
         for i, item in ipairs(searchCatalog) do
+            local row = Instance.new("Frame")
+            row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 28), 1
+            row.Parent = sf
             local b = Instance.new("TextButton")
-            b.LayoutOrder, b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 28), "", SURF, 0, false
+            b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = UDim2.new(1, -44, 1, 0), "", SURF, 0, false
             local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
             local bs = Instance.new("UIStroke"); bs.Color = BORDER; bs.Thickness = 1; bs.Parent = b
             local lbl = Instance.new("TextLabel")
@@ -55181,17 +55295,19 @@ end)()
             b.Activated:Connect(function()
                 Config.OpenFeatureSettings(item.id)
             end)
-            b.Parent = sf
-            searchRows[i] = { item = item, btn = b, stroke = bs, st = stateLbl }
+            b.Parent = row
+            addFavoriteStar(row, item.id)
+            searchRows[i] = { item = item, row = row, btn = b, stroke = bs, st = stateLbl }
         end
 
         local matches, searchGeneration = {}, 0
         local function refreshSearch()
             local q = searchFold(sb.Text):gsub("^%s+", ""):gsub("%s+$", "")
             sf.CanvasPosition = Vector2.new(0, 0)
-            for _, r in ipairs(searchRows) do r.btn.Visible = q == "" end
+            for _, r in ipairs(searchRows) do r.row.Visible = q == "" end
             for _, item in ipairs(matches) do item:Destroy() end
             table.clear(matches)
+            refreshFavoriteStars()
             if q == "" then return end
             local found = {}
             for _, item in pairs(NeverLose.SearchIndex) do
@@ -55213,8 +55329,12 @@ end)()
             end
             for i = 1, math.min(#found, 60) do
                 local item = found[i].item
+                local canFavorite = item.kind == "toggle" and item.flag ~= ""
+                local row = Instance.new("Frame")
+                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 46 or 42), 1
+                row.Parent = sf
                 local button = Instance.new("TextButton")
-                button.LayoutOrder, button.Size, button.Text = i, UDim2.new(1, -6, 0, IS_MOBILE and 46 or 42), ""
+                button.Size, button.Text = UDim2.new(1, canFavorite and -44 or 0, 1, 0), ""
                 button.BackgroundColor3, button.BorderSizePixel, button.AutoButtonColor = SURF, 0, true
                 local label = Instance.new("TextLabel")
                 label.BackgroundTransparency, label.Position, label.Size = 1, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 18)
@@ -55228,8 +55348,9 @@ end)()
                 path.Font, path.TextSize, path.TextColor3, path.TextXAlignment = Enum.Font.Code, 9, MUTED, Enum.TextXAlignment.Left
                 path.TextTruncate, path.Text, path.Parent = Enum.TextTruncate.AtEnd, translatedSearchPath(item.path), button
                 button.Activated:Connect(function() pcall(item.open, item.term) end)
-                button.Parent = sf
-                matches[#matches + 1] = button
+                button.Parent = row
+                if canFavorite then addFavoriteStar(row, item.flag) end
+                matches[#matches + 1] = row
             end
             if #found > 60 then
                 local more = Instance.new("TextLabel")
@@ -55523,7 +55644,7 @@ end)()
                 ui.lbl.TextColor3 = on and WHITE or MUTED
             end
             for _, r in ipairs(searchRows) do
-                if r.btn.Visible then
+                if r.row.Visible then
                     local on = T(r.item.id)
                     r.stroke.Color = on and CRIMSON or BORDER
                     r.st.Text = on and "ON" or "OFF"
