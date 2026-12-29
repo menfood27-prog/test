@@ -1,0 +1,424 @@
+diff --git a/austerity.lua b/austerity.lua
+--- a/austerity.lua
++++ b/austerity.lua
+@@ -20228,5 +20228,21 @@
+ Server Hop (new public server)	Найти другой публичный сервер
+ Server & Performance	Сервер и производительность
+-FPS Booster (Potato Mode)	Повышение FPS
++FPS Booster	Повышение FPS
++Refresh graphics	Обновить графику
++Graphics report	Отчёт о графике
++Measure FPS (5 s)	Замерить FPS (5 с)
++Refresh after loading a new area. Turn off to restore unchanged settings.	После загрузки новой зоны обновите графику. При выключении вернутся настройки, которые с тех пор не менялись.
++Graphics update in progress	Обновление графики ещё идёт
++Wait for graphics changes to finish	Дождитесь обновления графики
++FPS sample already running	Замер FPS уже идёт
++Measuring FPS for 5 seconds	Замер FPS за 5 секунд
++Average %.1f FPS / slowest frame %.1f ms	В среднем %.1f FPS / самый долгий кадр %.1f мс
++FPS sample cancelled	Замер FPS отменён
++No graphics changes yet	Изменений графики пока нет
++Scanned %d / changed %d	Объектов проверено %d / свойств изменено %d
++Restored %d / left untouched %d	Свойств восстановлено %d / пропущено %d
++Scan limit reached	Достигнут предел проверки
++Errors %d	Ошибок %d
++FPS Booster is off	Повышение FPS выключено
+ Unlock FPS	Снять ограничение FPS
+ Simplify distant graphics	Упростить дальнюю графику
+@@ -25270,4 +25286,5 @@
+ 			for property, value in pairs(ESP.AdvancedLighting or {}) do wanted[property] = value end;
+ 		end;
++		if ESP.ReduceGraphicsShadows then wanted.GlobalShadows = false end;
+ 		for property, previous in pairs(written) do
+ 			if wanted[property] == nil then
+@@ -47568,4 +47585,5 @@
+         { id = "WorldShift", label = "Color", title = "Custom color shift", category = "visual", toggle = "VW_ColorShiftOn" },
+         { id = "WorldBrightness", label = "Light", title = "Override world brightness", category = "visual", toggle = "VW_BrightnessOn" },
++        { id = "FPSBooster", label = "FPS", title = "FPS Booster", category = "visual", toggle = "EX_FPSBooster" },
+     }
+     local names, byTitle, byId = {}, {}, {}
+@@ -54225,21 +54243,214 @@
+ 
+      
+-    gSrv:AddButton({ Text = "FPS Booster (Potato Mode)", Func = function()
+-        local count = 0
+-        pcall(function()
+-            local l = svc("Lighting")
+-            l.GlobalShadows = false
+-            local t = Workspace:FindFirstChildOfClass("Terrain")
+-            if t then t.WaterWaveSize, t.WaterWaveSpeed, t.WaterReflectance, t.WaterTransparency = 0, 0, 0, 0 end
+-        end)
+-        for _, d in ipairs(Workspace:GetDescendants()) do
+-            if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") then
+-                pcall(function() d.Enabled = false; count = count + 1 end)
+-            elseif d:IsA("BasePart") and not d:FindFirstAncestorOfClass("Model") then
+-                pcall(function() d.Material = Enum.Material.SmoothPlastic; d.CastShadow = false end)
++    -- Local graphics settings. Store only changed properties, never guessed defaults.
++    do
++        local LIMIT, BATCH = 20000, 200
++        local water = { WaterWaveSize = 0, WaterWaveSpeed = 0, WaterReflectance = 0, WaterTransparency = 0 }
++        local effect = { Enabled = false }
++        local part = { Material = Enum.Material.SmoothPlastic, CastShadow = false }
++        local shadows = { GlobalShadows = false }
++        local effects = { ParticleEmitter = true, Trail = true, Smoke = true, Fire = true, Sparkles = true }
++        local saved, tracked = {}, 0
++        local enabled, generation, busy = false, 0, false
++        local sample, lastReport
++        local lightingPending = false
++        local function tr(text)
++            return type(NeverLose.Lib.Translate) == "function" and NeverLose.Lib:Translate(text) or text
++        end
++        local function message(text)
++            if not Unloaded then notify(tr("FPS Booster"), text) end
++        end
++        local function stopSample()
++            if sample then sample:Disconnect(); sample = nil end
++        end
++        local function measure()
++            if Unloaded then return end
++            if busy then message(tr("Wait for graphics changes to finish")) return end
++            if sample then message(tr("FPS sample already running")) return end
++            local elapsed, frames, longest = 0, 0, 0
++            local connection
++            connection = RunService.RenderStepped:Connect(function(dt)
++                if Unloaded or sample ~= connection then return end
++                if dt <= 0 or dt ~= dt or dt == math.huge then return end
++                frames += 1
++                elapsed += dt
++                longest = math.max(longest, dt)
++                if elapsed >= 5 then
++                    stopSample()
++                    message(string.format(tr("Average %.1f FPS / slowest frame %.1f ms"), frames / elapsed, longest * 1000))
++                end
++            end)
++            sample = connection
++            message(tr("Measuring FPS for 5 seconds"))
++        end
++        local function read(obj, key) return obj[key] end
++        local function write(obj, key, value)
++            obj[key] = value
++            return obj[key] == value
++        end
++        local function active(job)
++            return generation == job.id and not Unloaded
++        end
++        local function apply(obj, values, job)
++            local rec = saved[obj]
++            for key, target in pairs(values) do
++                if not active(job) then return end
++                local ok, before = pcall(read, obj, key)
++                if not ok or before == nil then
++                    job.errors += 1
++                elseif before ~= target then
++                    if not rec and tracked >= LIMIT + 2 then job.capped = true return end
++                    local wrote, verified = pcall(write, obj, key, target)
++                    if not wrote or not verified then
++                        job.errors += 1
++                        -- A setter can throw after changing the value. Check the property again.
++                        local readable, current = pcall(read, obj, key)
++                        verified = readable and current == target
++                    end
++                    if verified then
++                        if not rec then
++                            rec = { previous = {}, targets = values }
++                            saved[obj] = rec
++                            tracked += 1
++                        end
++                        -- On a rescan keep the latest value we actually replaced.
++                        rec.previous[key] = before
++                        job.changed += 1
++                    elseif rec then
++                        rec.previous[key] = nil
++                        if not next(rec.previous) then
++                            saved[obj] = nil
++                            tracked -= 1
++                            rec = nil
++                        end
++                    end
++                end
+             end
+         end
+-        notify("FPS Booster", "Optimized lighting & disabled " .. count .. " heavy effects")
+-    end })
++        local function restore(job, final)
++            local index = 0
++            for obj, rec in pairs(saved) do
++                if not final and not active(job) then return end
++                for key, before in pairs(rec.previous) do
++                    local ok, current = pcall(read, obj, key)
++                    if not ok or current == nil then
++                        job.errors += 1
++                    elseif current ~= rec.targets[key] then
++                        rec.previous[key] = nil
++                        job.skipped += 1
++                    else
++                        local wrote, verified = pcall(write, obj, key, before)
++                        if wrote and verified then
++                            rec.previous[key] = nil
++                            job.changed += 1
++                        else
++                            job.errors += 1
++                        end
++                    end
++                end
++                if not next(rec.previous) then saved[obj] = nil; tracked -= 1 end
++                index += 1
++                if not final and index % BATCH == 0 then
++                    task.wait()
++                    if not active(job) then return end
++                end
++            end
++        end
++        local function lighting(on, job)
++            if type(ESP.ApplyLighting) == "function" then
++                ESP.ReduceGraphicsShadows = on or nil
++                local ok = pcall(ESP.ApplyLighting)
++                lightingPending = not ok
++                if not ok then job.errors += 1 end
++            elseif on then
++                local ok, light = pcall(svc, "Lighting")
++                if ok and light then apply(light, shadows, job) else job.errors += 1 end
++            end
++        end
++        local function visit(obj, job)
++            if not obj:IsDescendantOf(Workspace) then return false end
++            if effects[obj.ClassName] then
++                apply(obj, effect, job)
++            elseif obj:IsA("BasePart") and not obj:IsA("Terrain") and not obj:FindFirstAncestorOfClass("Model") then
++                apply(obj, part, job)
++            end
++            return true
++        end
++        local function scan(job)
++            local ok, terrain = pcall(Workspace.FindFirstChildOfClass, Workspace, "Terrain")
++            if ok and terrain then apply(terrain, water, job) elseif not ok then job.errors += 1 end
++            -- Cap the traversal itself instead of allocating every descendant before the first yield.
++            local queue, head, tail = {}, 1, 0
++            local function enqueue(parent)
++                if job.capped then return end
++                local got, children = pcall(parent.GetChildren, parent)
++                if not got then job.errors += 1 return end
++                for _, child in ipairs(children) do
++                    if tail >= LIMIT then job.capped = true return end
++                    tail += 1
++                    queue[tail] = child
++                end
++            end
++            enqueue(Workspace)
++            while head <= tail and active(job) do
++                local obj = queue[head]
++                queue[head] = nil
++                head += 1
++                job.visited += 1
++                local seen, attached = pcall(visit, obj, job)
++                if not seen then job.errors += 1 elseif attached then enqueue(obj) end
++                if job.visited % BATCH == 0 and head <= tail then task.wait() end
++            end
++        end
++        local function report()
++            if busy then message(tr("Graphics update in progress")) return end
++            local job = lastReport
++            if not job then message(tr("No graphics changes yet")) return end
++            local status = job.on and tr("Scanned %d / changed %d") or tr("Restored %d / left untouched %d")
++            local summary = job.on and string.format(status, job.visited, job.changed)
++                or string.format(status, job.changed, job.skipped)
++            if job.capped then summary ..= " · " .. tr("Scan limit reached") end
++            if job.errors > 0 then summary ..= " · " .. string.format(tr("Errors %d"), job.errors) end
++            message(summary)
++        end
++        local function update(on, final)
++            generation += 1
++            if sample then stopSample(); message(tr("FPS sample cancelled")) end
++            local job = { id = generation, on = on, changed = 0, skipped = 0, errors = 0, visited = 0 }
++            local previous = enabled
++            enabled = on
++            busy = true
++            if on or previous or lightingPending or ESP.ReduceGraphicsShadows then lighting(on, job) end
++            if final then
++                restore(job, true)
++                if job.errors > 0 then warn("[Graphics] Cleanup errors: " .. job.errors) end
++                table.clear(saved)
++                tracked, busy = 0, false
++                return
++            end
++            task.defer(function()
++                if not active(job) then return end
++                local ok = pcall(on and scan or restore, job)
++                if not active(job) then return end
++                if not ok then job.errors += 1 end
++                lastReport, busy = job, false
++                if job.capped or job.errors > 0 then report() end
++            end)
++        end
++        table.insert(Cleanup, function() update(false, true) end)
++        gSrv:AddToggle("EX_FPSBooster", { Text = "FPS Booster", Default = false, Callback = function(on)
++            if not Unloaded and enabled ~= on then update(on, false) end
++        end })
++        if type(gSrv.AddHint) == "function" then
++            gSrv:AddHint("Refresh after loading a new area. Turn off to restore unchanged settings.")
++        end
++        gSrv:AddButton({ Text = "Refresh graphics", Func = function()
++            if Unloaded then return end
++            if enabled or tracked > 0 or lightingPending then update(enabled, false) else message(tr("FPS Booster is off")) end
++        end })
++        gSrv:AddButton({ Text = "Graphics report", Func = report })
++        gSrv:AddButton({ Text = "Measure FPS (5 s)", Func = measure })
++    end
++    -- End local graphics settings.
+     gSrv:AddButton({ Text = "Rejoin current server", Func = function()
+         notify("Server", "Rejoining server...")
+@@ -55076,4 +55287,5 @@
+         { id = "EX_CarBrake", name = "Vehicle Quick Brake", tag = "Extras" },
+         { id = "EX_KillFeed", name = "Nearby Kill / Death Feed", tag = "Extras" },
++        { id = "EX_FPSBooster", name = "FPS Booster", tag = "Extras" },
+     }
+     local searchRows = {}
+@@ -55399,4 +55611,5 @@
+         { id = "EX_AutoHeal", text = "Auto-Heal" }, { id = "EX_AntiRag", text = "Anti-Ragdoll" },
+         { id = "EX_CarBoost", text = "Car Speed" }, { id = "EX_CarBrake", text = "Quick Brake" }, { id = "VC_Xray", text = "X-Ray" },
++        { id = "EX_FPSBooster", text = "FPS Booster" },
+     }
+     local arrPills = {}
+@@ -56237,17 +56450,87 @@
+     end
+     local lastSkyName = "Default"
++    local retrySky, retryAfter = nil, 0
++    local hiddenSkies, warnedSkyLimit = 0, false
++    local faceNames = { SkyboxBk = "bk", SkyboxDn = "dn", SkyboxFt = "ft",
++        SkyboxLf = "lf", SkyboxRt = "rt", SkyboxUp = "up" }
++    local function destroySky(sky)
++        if sky then pcall(function() sky:Destroy() end) end
++    end
+     local function releaseAdvancedSky()
+         local wasActive = ESP.AdvancedSkyActive
+         ESP.AdvancedSkyActive = nil
++        destroySky(fxSky)
++        fxSky, lastSkyName, retrySky, retryAfter = nil, "Default", nil, 0
+         for sky, parent in pairs(origSkies) do
+-            if sky and not sky.Parent then pcall(function() sky.Parent = parent end) end
++            pcall(function() if not sky.Parent then sky.Parent = parent end end)
+         end
+         table.clear(origSkies)
++        hiddenSkies, warnedSkyLimit = 0, false
+         if wasActive and ALIVE and ESP.SetSkyBox and ESP.Sky then pcall(ESP.SetSkyBox, ESP.Sky.Box) end
+     end
++    local function setSkyFaces(sky, preset)
++        for property, key in pairs(faceNames) do
++            local value = preset[key]
++            if sky[property] ~= value then sky[property] = value end
++        end
++        local stars = O("VS_Stars") or preset.stars or 3000
++        if sky.StarCount ~= stars then sky.StarCount = stars end
++    end
++    local function updateAdvancedSky()
++        local name = O("VS_Preset") or "Default"
++        local preset = SKY_PRESETS[name]
++        if not preset or preset.isOff then
++            if fxSky or ESP.AdvancedSkyActive or retrySky then releaseAdvancedSky() end
++            return
++        end
++        if retrySky == name and os.clock() < retryAfter then return end
++        local attached = fxSky and fxSky.Parent == Lighting
++        local candidate
++        local ok, err = pcall(function()
++            if attached and lastSkyName == name then
++                setSkyFaces(fxSky, preset)
++                return
++            end
++            candidate = Instance.new("Sky")
++            candidate.Name = "AusteritySky"
++            setSkyFaces(candidate, preset)
++            candidate.Parent = Lighting
++            assert(candidate.Parent == Lighting, "Sky was not attached")
++        end)
++        if not ok then
++            destroySky(candidate)
++            if not attached then releaseAdvancedSky() end
++            retrySky, retryAfter = name, os.clock() + 2
++            error(err, 0)
++        end
++        retrySky, retryAfter = nil, 0
++        if candidate then
++            local previous = fxSky
++            fxSky, lastSkyName = candidate, name
++            destroySky(previous)
++            if not ESP.AdvancedSkyActive then
++                ESP.AdvancedSkyActive = true
++                if ESP.SetSkyBox and ESP.Sky then pcall(ESP.SetSkyBox, ESP.Sky.Box) end
++            end
++        end
++        for _, sky in ipairs(Lighting:GetChildren()) do
++            if sky ~= fxSky and sky:IsA("Sky") then
++                if not origSkies[sky] and hiddenSkies >= 64 then
++                    if not warnedSkyLimit then
++                        warnedSkyLimit = true
++                        warn("[Graphics] Sky history is full. Switch back to Default to restore tracked skies.")
++                    end
++                else
++                    local detached = pcall(function() sky.Parent = nil end)
++                    if detached and sky.Parent == nil and not origSkies[sky] then
++                        origSkies[sky] = Lighting
++                        hiddenSkies += 1
++                    end
++                end
++            end
++        end
++    end
+     local function deactivateAdvancedSky()
+-        if fxSky then fxSky:Destroy(); fxSky = nil end
+         if Options.VS_Preset then Options.VS_Preset:SetValue("Default") end
+-        lastSkyName = "Default"
+         releaseAdvancedSky()
+     end
+@@ -56259,5 +56542,4 @@
+         if fxBloom then pcall(function() fxBloom:Destroy() end); fxBloom = nil end
+         if fxRays then pcall(function() fxRays:Destroy() end); fxRays = nil end
+-        if fxSky then pcall(function() fxSky:Destroy() end); fxSky = nil end
+         releaseAdvancedSky()
+         if ESP.DeactivateAdvancedSky == deactivateAdvancedSky then ESP.DeactivateAdvancedSky = nil end
+@@ -56347,45 +56629,5 @@
+         end
+ 
+-        local skyName = O("VS_Preset") or "Default"
+-        if skyName ~= lastSkyName then
+-            lastSkyName = skyName
+-            if fxSky then fxSky:Destroy(); fxSky = nil end
+-            local sp = SKY_PRESETS[skyName]
+-            if sp and not sp.isOff then
+-                ESP.AdvancedSkyActive = true
+-                if ESP.SetSkyBox and ESP.Sky then pcall(ESP.SetSkyBox, ESP.Sky.Box) end
+-                for _, ch in ipairs(Lighting:GetChildren()) do
+-                    if ch:IsA("Sky") and ch.Name ~= "AusteritySky" then origSkies[ch] = Lighting; ch.Parent = nil end
+-                end
+-                local sk = Instance.new("Sky")
+-                sk.Name = "AusteritySky"
+-                sk.SkyboxBk, sk.SkyboxDn, sk.SkyboxFt = sp.bk, sp.dn, sp.ft
+-                sk.SkyboxLf, sk.SkyboxRt, sk.SkyboxUp = sp.lf, sp.rt, sp.up
+-                sk.StarCount = O("VS_Stars") or sp.stars or 3000
+-                sk.Parent = Lighting
+-                fxSky = sk
+-            else
+-                releaseAdvancedSky()
+-            end
+-        elseif fxSky then
+-            local sp = SKY_PRESETS[skyName]
+-            if sp and not sp.isOff then
+-                if fxSky.Parent ~= Lighting then
+-                    fxSky:Destroy()
+-                    fxSky = Instance.new("Sky")
+-                    fxSky.Name = "AusteritySky"
+-                    fxSky.Parent = Lighting
+-                end
+-                for _, ch in ipairs(Lighting:GetChildren()) do
+-                    if ch:IsA("Sky") and ch ~= fxSky then
+-                        origSkies[ch] = Lighting
+-                        ch.Parent = nil
+-                    end
+-                end
+-                fxSky.SkyboxBk, fxSky.SkyboxDn, fxSky.SkyboxFt = sp.bk, sp.dn, sp.ft
+-                fxSky.SkyboxLf, fxSky.SkyboxRt, fxSky.SkyboxUp = sp.lf, sp.rt, sp.up
+-            end
+-            fxSky.StarCount = O("VS_Stars") or 3000
+-        end
++        updateAdvancedSky()
+     end
+     local lastShaderError = -math.huge

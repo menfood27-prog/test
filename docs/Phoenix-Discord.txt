@@ -1,11 +1,14 @@
-**Phoenix Script V2 Beta — menu & config preview**
+**Phoenix Script V2 Beta — menu, configs & graphics preview**
 
-Preview patch available on GitHub. The main script is unchanged. No new release yet.
+Preview patches available on GitHub. The main script is unchanged. No new release yet.
 
 • Home organizes search and favorites in one or two columns, depending on available space.
 • Mobile menu size presets fit within the screen. Search, favorites and config controls have larger touch targets.
 • Move mode temporarily reveals hidden and fully transparent buttons.
 • Config saves check the file contents. Autoload reports failed writes and deletions.
 • Session recovery lets you undo up to three manual loads each for shared settings, buttons and keybinds. History clears on unload.
+• FPS Booster now has an off switch and a manual refresh. It tries to restore the graphics properties it changed.
+• An optional five-second sample shows average FPS and the slowest frame.
+• Advanced sky presets retry failed changes and keep the previous sky when possible.
 
-The code compiled in Luau and passed isolated tests with simulated input and storage. Testing in Austerity on phone and PC is still pending.
+The code compiled in Luau and passed isolated tests with simulated input and storage. Testing in Austerity on phone and PC is still pending. No performance gain has been measured.

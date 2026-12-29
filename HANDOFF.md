@@ -314,3 +314,36 @@ verify/luau-check -O0 verify/austerity.lua
 verify/luau-check -O1 verify/austerity.lua
 python3 project/tests/test_phoenix_ui.py verify/austerity.lua --luau verify/luau-check test
 ```
+
+## Graphics and sky update (2026-12-29)
+
+Based on `main` at `9f0e10475ee04455e9fe43d0d80ef6baac3f863c`. [The graphics patch](patches/phoenix-graphics.patch) and [isolated tests](tests/test_phoenix_graphics.py) accompany this entry. The public `austerity.lua` remains at blob `daf24e628afcb28c739bac95e4a66bca160bec65` with its original one-shot button. The earlier full-file publication rejection still applies. No release was created.
+
+- Rebuilt the reversible FPS Booster from the current source and the prior design notes. The previous unpublished code was unavailable. The new toggle defaults to off in Server & Performance. Refresh rescans the loaded workspace from the beginning. An optional report shows the most recent operation. The 56 previous shortcut IDs retain their order, followed by one FPS Booster entry. The same toggle appears in Home search and the optional active list.
+- The breadth-first scan considers up to 20,000 loaded objects, yielding after batches of 200. It still needs the immediate children of each visited parent. It has no continuous world scan. A generation change cancels pending work. Turning off normally restores in batches. Unload attempts synchronous cleanup. A rescan preserves the most recent different value it replaces. Restoration skips differently valued properties. A second owner choosing the same value is indistinguishable. Failed restores can be retried with Refresh while off before unload. Shadows use the existing lighting manager when available. Its writes are outside the direct property counters.
+- The supplied ZIP still matches the expected SHA-256. In `readyall/PlayerScripts/0019_MobileLite.LocalScript.lua` lines 363–369, the PLAIN_WATER branch sets reflectance and wave size to zero. The patch leaves properties already at the target value unclaimed. The archive's live version is unknown.
+- The optional five-second sample reports frame count divided by total frame time and the longest observed frame in milliseconds. There is no permanent display. Starting a graphics change cancels a running sample. No FPS gain was measured.
+- Advanced sky replacement now stages all six faces and the star count before switching. A failed replacement retains the previous attached sky and retries the same selection after two seconds. A new selection can proceed immediately. Only tracked, still detached skies are reparented on release. The limit is 64. Additional game skies may remain visible. The standard sky loader is unchanged. Starry Night and Purple Nebula share the same six asset IDs in the source. This does not establish the cause of the reported reset. No substitute IDs were supplied.
+
+**Validation.** The graphics patch was checked on the original source and on the prior menu/config working copy. Git apply checks, whitespace checks on added source lines, reverse checks and byte comparisons exited 0. Both patch orders yielded identical bytes. Local directories named clean and checks held graphics-only and combined copies respectively. Each command below exited 0.
+
+```sh
+verify/luau-check -O0 graphics/clean/austerity.lua
+verify/luau-check -O1 graphics/clean/austerity.lua
+verify/luau-check -O0 graphics/checks/austerity.lua
+verify/luau-check -O1 graphics/checks/austerity.lua
+python3 project/tests/test_phoenix_graphics.py graphics/clean/austerity.lua --luau verify/luau-check test
+python3 project/tests/test_phoenix_graphics.py graphics/checks/austerity.lua --luau verify/luau-check test
+python3 project/tests/test_phoenix_ui.py graphics/checks/austerity.lua --luau verify/luau-check test
+cmp graphics/reverse/austerity.lua graphics/checks/austerity.lua
+```
+
+The graphics suite passed 99 counted assertions in each configuration. The combined copy also passed the 246 existing UI assertions, for 345 total in that configuration. These use mock objects, signals, time and scheduling. The compiler discarded the full script bytecode. Only isolated chunks ran in the VM.
+
+| File or working copy | SHA-256 |
+| --- | --- |
+| Graphics patch | `411747ecf43d45dafc7ec02f42f3a03b8ec3b72cec7460bea8da8af8988ded6a` |
+| Graphics-only copy | `6b799994ddaa6060a8db4183b889c83826e490f8854c942ff9641b20ad7d3c09` |
+| Combined copy | `24de6c346ee7a29e6be0a445ea7a29dfcbdad44f6c414a1a2379de0884fac8b2` |
+
+**Next checks.** No live Roblox, phone, desktop UI or device performance test ran. Compare samples from the same stationary scene, check a normal shutdown and a mid-scan unload, and check water, shadows and materials with distant graphics and both lighting modes. Test advanced sky replacement and return to Default during actual sky changes. The remaining feature plan has no measured overall percentage.
