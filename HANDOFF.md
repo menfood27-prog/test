@@ -239,3 +239,14 @@ From the workspace, `./luau-src/luau fps_test.tmp`, `./luau-src/luau autoload_te
 ## Publication request after workspace reset (2026-12-29)
 
 The user asked to publish the next version after requesting an English Phoenix Script V2 Beta feature list. The current workspace was empty when checked; the unpublished reconstruction described above is not available in this workspace. The feature-list response was text only and did not rename the script or create a release. The prior automatic-review rejection of publishing the full script remains in force. No executable version was published in this continuation, and no build, isolated check or in-game test was performed. Do not retry the blocked publication by another route.
+
+
+## Autoload patch and continuation (2026-12-29)
+
+The user authorized publishing updated HANDOFF and continuing the plan. The workspace was reset and contains no project checkout or game archive. On the default branch, the inspected source blob was `daf24e628afcb28c739bac95e4a66bca160bec65`; the one-shot FPS Booster and original autoload implementation remain in that source. Do not retry the previously rejected publication of the full script through another route.
+
+In the preceding continuation an isolated `autoload-fix.patch` was produced and saved separately for the user; it was not applied to the project or published to this repository. It verifies autoload writes by reading back, verifies deletion with `isfile`, and reports failure in the config UI. `python3 .test_autoload.py` exited 0 on 12 mocked scenarios using Lua 5.4. Applying the patch to a synthetic fixture made from source ranges and comparing the result exited 0; this is not a full-project application or a Luau/Roblox test. A failed readback after a write does not prove that the file stayed unchanged.
+
+Further source inspection shows Home favorites already registers config data and provides add/remove and settings navigation; its mobile rows are 40 pixels high with font size 11. This is a source observation, not a usability test. Test the actual favorite controls and their config round trip on both phone and PC before drawing conclusions.
+
+No script was built or tested in-game in this continuation. No overall completion percentage was measured. Next obtain a checkout, inspect its current branch and working tree, and verify any benign local changes against the current source; test real executor storage and restore behavior. The game archive and prior unpublished FPS implementation were not available in the workspace.
