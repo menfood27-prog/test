@@ -1,0 +1,1453 @@
+diff --git a/austerity.lua b/austerity.lua
+index daf24e628afcb28c739bac95e4a66bca160bec65..55be370166641132e167e238b5203b7fa20eb05c 100644
+--- a/austerity.lua
++++ b/austerity.lua
+@@ -1790,14 +1790,19 @@
+ 	end
+ end
+ 
+-function visualsui:freeze()
++function visualsui:freeze(strict)
+ 	local rows = {}
+ 
+ 	for _, id in next, visualsui.order do
+ 		local e = visualsui.pool[id]
+ 
+ 		if e and not (self.secrets and self.secrets[id]) then
+-			local v = slap(e.get)
++			local v
++			if strict then v = e.get() else v = slap(e.get) end
++			if strict and e.kind == "json" then
++				assert(type(v) == "string" and #v <= 65536, "Invalid config data")
++				if e.schema and e.schema.validate then assert(e.schema.validate(v), "Invalid config data") end
++			end
+ 			local t = nil
+ 
+ 			if typeof(v) == "Color3" then
+@@ -2075,74 +2080,109 @@
+ 
+ visualsui.autoloadfile = nil
+ 
+-function visualsui:autoload()
+-	local path = visualsui.autoloadfile
+-
+-	if not (path and type(isfile) == "function" and type(readfile) == "function") then
+-		return nil
+-	end
+-
+-	local ok, has = pcall(isfile, path)
++local function filePresent(path)
++	if type(path) ~= "string" or type(isfile) ~= "function" then return nil end
++	local ok, present = pcall(isfile, path)
++	if ok and type(present) == "boolean" then return present end
++	return nil
++end
+ 
+-	if not (ok and has) then
+-		return nil
++local function writeChecked(path, data)
++	if type(writefile) ~= "function" or type(readfile) ~= "function" then
++		return false, "File access unavailable"
+ 	end
++	local ok, result = pcall(writefile, path, data)
++	if not ok or result == false then return false, "Write failed" end
++	local read, actual = pcall(readfile, path)
++	if not read or actual ~= data then return false, "Write not verified" end
++	return true
++end
+ 
+-	local read, name = pcall(readfile, path)
+-	name = read and tidy(tostring(name)) or nil
++local function deleteChecked(path)
++	local present = filePresent(path)
++	if present == nil then return false, "Cannot check file" end
++	if not present then return true end
++	local remove = type(delfile) == "function" and delfile or delete_file
++	if type(remove) ~= "function" then return false, "Delete unavailable" end
++	local ok, result = pcall(remove, path)
++	if not ok or result == false then return false, "Delete failed" end
++	if filePresent(path) ~= false then return false, "Delete not verified" end
++	return true
++end
+ 
++function visualsui:autoload()
++	local path = self.autoloadfile
++	local present = filePresent(path)
++	if present == nil then return nil, "Cannot check file" end
++	if not present then return nil end
++	if type(readfile) ~= "function" then return nil, "File access unavailable" end
++	local ok, raw = pcall(readfile, path)
++	if not ok or type(raw) ~= "string" then return nil, "Cannot read autoload" end
++	local name = tidy(raw)
++	if not name then return nil, "Invalid autoload name" end
+ 	return name
+ end
+ 
+ function visualsui:setautoload(name)
+-	local path = visualsui.autoloadfile
+-
+-	if not path then
+-		return false
+-	end
+-
+-	if not name then
+-		if type(isfile) == "function" and type(delfile) == "function" and select(2, pcall(isfile, path)) == true then
+-			pcall(delfile, path)
+-		end
+-
+-		return true
+-	end
+-
++	local path = self.autoloadfile
++	if type(path) ~= "string" or path == "" then return false, "Autoload unavailable" end
++	if name == nil then return deleteChecked(path) end
++	name = tidy(name)
++	if not name then return false, "Invalid config name" end
+ 	local folder = string.match(path, "^(.*)/[^/]+$")
+-
+-	if folder and type(isfolder) == "function" and type(makefolder) == "function" and not select(2, pcall(isfolder, folder)) then
+-		pcall(makefolder, folder)
+-	end
+-
+-	return type(writefile) == "function" and pcall(writefile, path, name) or false
++	if folder and type(isfolder) == "function" then
++		local ok, exists = pcall(isfolder, folder)
++		if not ok or type(exists) ~= "boolean" then return false, "Cannot check folder" end
++		if not exists then
++			if type(makefolder) ~= "function" or not pcall(makefolder, folder) then return false, "Cannot create folder" end
++			ok, exists = pcall(isfolder, folder)
++			if not ok or exists ~= true then return false, "Cannot create folder" end
++		end
++	end
++	local written, reason = writeChecked(path, name)
++	if not written then return false, reason end
++	if self:autoload() ~= name then return false, "Write not verified" end
++	return true
+ end
+ 
+ function visualsui:store(name)
+ 	name = tidy(name)
+-
+-	if not name or type(writefile) ~= "function" or not vault() then
+-		return nil
++	if not name then return nil, "Invalid config name" end
++	if type(writefile) ~= "function" or type(readfile) ~= "function" or not vault() then
++		return nil, "File access unavailable"
+ 	end
+-
+-	local ok, blob = pcall(visualsui.freeze, visualsui)
+-
+-	if not ok or type(blob) ~= "string" then
+-		return nil
++	local ok, blob = pcall(self.freeze, self, true)
++	if not ok or type(blob) ~= "string" or #blob > 4 * 1024 * 1024 then
++		return nil, "Cannot encode config"
+ 	end
++	local written, reason = writeChecked(slot(name), blob)
++	if not written then return nil, reason end
++	return name
++end
+ 
+-	if not pcall(writefile, slot(name), blob) then
+-		return nil
+-	end
+-	if type(readfile) == "function" then
+-		local verified, saved = pcall(readfile, slot(name))
+-		if not verified or saved ~= blob then return nil end
++local configUndo = {}
++
++local function applySaved(self, data)
++	local applied, result = pcall(self.apply, self, data)
++	if not applied then
++		self.quiet, self.configApplying = false, false
++		self.configResult = { ok = false, errors = { tostring(result) } }
+ 	end
++	return applied and result == true
++end
+ 
+-	return name
++function visualsui:undoConfigLoad()
++	if self.configApplying then return false, "Load in progress" end
++	local blob = configUndo[#configUndo]
++	if not blob then return false, "Nothing to restore" end
++	local ok, data = pcall(self.thaw, self, blob)
++	if not ok or not data or not applySaved(self, data) then return false, "Restore failed" end
++	table.remove(configUndo)
++	return true, "Settings restored"
+ end
+ 
+-function visualsui:fetch(name)
++function visualsui:fetch(name, manual)
++	if self.configApplying then return nil end
+ 	name = tidy(name)
+ 	self.configResult = nil
+ 
+@@ -2165,55 +2205,46 @@
+ 		return nil
+ 	end
+ 
+-	local applied, result = pcall(self.apply, self, data)
+-	if not applied then
+-		self.quiet, self.configApplying = false, false
+-		self.configResult = { ok = false, errors = { tostring(result) } }
++	if self.configApplying then return nil end
++	local before, epoch = nil, self.applyEpoch
++	if manual then
++		local copied, snapshot = pcall(self.freeze, self, true)
++		if not copied or type(snapshot) ~= "string" or #snapshot > 4 * 1024 * 1024 then
++			self.configResult = { ok = false, errors = { "Could not back up current settings" } }
++			return nil
++		end
++		before = snapshot
++	end
++	local applied = applySaved(self, data)
++	-- A failing setter can leave partial changes. A validation failure never starts an epoch.
++	if before and self.alive and self.applyEpoch ~= epoch then
++		table.insert(configUndo, before)
++		if #configUndo > 3 then table.remove(configUndo, 1) end
+ 	end
+-	return applied and result and name or nil
++	return applied and name or nil
+ end
+ 
+ function visualsui:erase(name)
+ 	name = tidy(name)
+-
+-	local kill = delfile or delete_file
+-
+-	if not name or type(kill) ~= "function" then
+-		return nil
+-	end
+-
+-	if not pcall(kill, slot(name)) then
+-		return nil
+-	end
+-
++	if not name then return nil, "Invalid config name" end
++	local deleted, reason = deleteChecked(slot(name))
++	if not deleted then return nil, reason end
+ 	return name
+ end
+ 
+ function visualsui:retitle(from, to)
+ 	from, to = tidy(from), tidy(to)
+-
+-	if not from or not to or type(readfile) ~= "function" or type(writefile) ~= "function" then
+-		return nil
+-	end
+-
+-	if from == to then
+-		return to
+-	end
+-	if type(isfile) ~= "function" or isfile(slot(to)) then return nil end
+-
++	if not from or not to then return nil, "Invalid config name" end
++	if from == to then return to end
++	local exists = filePresent(slot(to))
++	if exists == nil then return nil, "Cannot check file" end
++	if exists or string.lower(from) == string.lower(to) then return nil, "Name already used" end
++	if type(readfile) ~= "function" then return nil, "File access unavailable" end
+ 	local ok, blob = pcall(readfile, slot(from))
+-
+-	if not ok or type(blob) ~= "string" then
+-		return nil
+-	end
+-
+-	if not pcall(writefile, slot(to), blob) then
+-		return nil
+-	end
+-
+-	local verified, saved = pcall(readfile, slot(to))
+-	if not verified or saved ~= blob or not visualsui:erase(from) then return nil end
+-
++	if not ok or type(blob) ~= "string" then return nil, "Cannot read config" end
++	local written, reason = writeChecked(slot(to), blob)
++	if not written then return nil, reason end
++	if not self:erase(from) then return nil, "Copy saved, check original" end
+ 	return to
+ end
+ 
+@@ -4746,6 +4777,31 @@
+ 			cols[i] = { frame = col, slots = {}, n = 0 }
+ 		end
+ 
++		local stacked = false
++		local function viewFor(frame)
++			if stacked and frame == cols[2].frame then return cols[1].frame end
++			return frame
++		end
++
++		local function fitColumns()
++			if cols[3] then return end
++			local width = asz(pg).X
++			if width <= 0 then return end
++			local narrow = width < 448
++			if stacked == narrow then return end
++			stacked = narrow
++			local left, right = cols[1].frame, cols[2].frame
++			left.Size = stacked and UDim2.new(1, 0, 1, -lip) or UDim2.new(0.5, -4, 1, -lip)
++			right.Visible = not stacked
++			left.ScrollingEnabled, right.ScrollingEnabled = true, true
++			for _, entry in ipairs(cols[2].slots) do
++				entry.frame.Parent = viewFor(right)
++			end
++			left.CanvasPosition, right.CanvasPosition = Vector2.new(), Vector2.new()
++		end
++		conn(pg:GetPropertyChangedSignal("AbsoluteSize"), fitColumns)
++		fitColumns()
++
+ 		local function lane(side)
+ 			if side == "full" or side == 3 then
+ 				if not cols[3] then
+@@ -5092,8 +5148,10 @@
+ 
+ 		local api = {}
+ 		function api:search(value)
+-			flick(true, true)
+-			probe.Text = tostring(value or "")
++			local query = tostring(value or "")
++			flick(query ~= "", true)
++			probe.Text = query
++			for _, col in ipairs(cols) do col.frame.CanvasPosition = Vector2.new() end
+ 		end
+ 
+ 		local function crate(col, fixed)
+@@ -5104,9 +5162,9 @@
+ 				Size = UDim2.new(1, 0, 0, fixed or 0),
+ 				BackgroundTransparency = 1,
+ 				BorderSizePixel = 0,
+-				LayoutOrder = col.n,
++				LayoutOrder = col.n + (col == cols[2] and (trail == "Home" and -10000 or 10000) or 0),
+ 				ZIndex = 5,
+-			}, col.frame)
++			}, viewFor(col.frame))
+ 
+ 			local curtain = new("Frame", {
+ 				Name = rnd(),
+@@ -5746,7 +5804,7 @@
+ 
+ 			local function place()
+ 				local rp, rz = apos(root), asz(root)
+-				local pp, ps = apos(vue), asz(vue)
++				local pp, ps = apos(viewFor(vue)), asz(viewFor(vue))
+ 				local ap, as = apos(anchor), asz(anchor)
+ 				local rightx = pp.X - rp.X + ps.X + 8
+ 				local leftx = pp.X - rp.X - bd.w - 8
+@@ -5829,7 +5887,7 @@
+ 					return
+ 				end
+ 
+-				local vp, vs = vue.AbsolutePosition, vue.AbsoluteSize
++				local vp, vs = viewFor(vue).AbsolutePosition, viewFor(vue).AbsoluteSize
+ 				local hp, hs = keep.AbsolutePosition, keep.AbsoluteSize
+ 				local ap, as = anchor.AbsolutePosition, anchor.AbsoluteSize
+ 				local mid = ap.Y + as.Y * 0.5
+@@ -6663,7 +6721,7 @@
+ 
+ 				local function gauge()
+ 					local rz = asz(root)
+-					local wide = math.floor(asz(vue).X + 0.5)
++					local wide = math.floor(asz(viewFor(vue)).X + 0.5)
+ 
+ 					return math.clamp(wide, 160, math.max(math.floor(rz.X) - 24, 160))
+ 				end
+@@ -6677,7 +6735,7 @@
+ 
+ 				local function place()
+ 					local rp, rz = apos(root), asz(root)
+-					local pp, ps = apos(vue), asz(vue)
++					local pp, ps = apos(viewFor(vue)), asz(viewFor(vue))
+ 					local ap, as = apos(anchor), asz(anchor)
+ 					local rightx = pp.X - rp.X + ps.X + 8
+ 					local leftx = pp.X - rp.X - pod.w - 8
+@@ -6757,7 +6815,7 @@
+ 						return
+ 					end
+ 
+-					local vp, vs = vue.AbsolutePosition, vue.AbsoluteSize
++					local vp, vs = viewFor(vue).AbsolutePosition, viewFor(vue).AbsoluteSize
+ 					local hp, hs = keep.AbsolutePosition, keep.AbsoluteSize
+ 					local ap, as = anchor.AbsolutePosition, anchor.AbsoluteSize
+ 					local mid = ap.Y + as.Y * 0.5
+@@ -7259,7 +7317,7 @@
+ 
+ 					live = false
+ 					finger = nil
+-					vue.ScrollingEnabled = true
++					viewFor(vue).ScrollingEnabled = true
+ 					latch(-1)
+ 					paint()
+ 					glow()
+@@ -7297,7 +7355,7 @@
+ 					latch(1)
+ 					glow()
+ 
+-					vue.ScrollingEnabled = false
++					viewFor(vue).ScrollingEnabled = false
+ 
+ 					visualsui:chime("tap")
+ 					item:set(reach(positionX(i)))
+@@ -8626,7 +8684,7 @@
+ 						return
+ 					end
+ 
+-					local vp, vs = vue.AbsolutePosition, vue.AbsoluteSize
++					local vp, vs = viewFor(vue).AbsolutePosition, viewFor(vue).AbsoluteSize
+ 					local hp, hs = keep.AbsolutePosition, keep.AbsoluteSize
+ 					local pp, ps = pill.AbsolutePosition, pill.AbsoluteSize
+ 					local mid = pp.Y + ps.Y * 0.5
+@@ -9638,7 +9696,7 @@
+ 						return
+ 					end
+ 
+-					local vp, vs = vue.AbsolutePosition, vue.AbsoluteSize
++					local vp, vs = viewFor(vue).AbsolutePosition, viewFor(vue).AbsoluteSize
+ 					local hp, hs = keep.AbsolutePosition, keep.AbsoluteSize
+ 					local sp, ss = swatch.AbsolutePosition, swatch.AbsoluteSize
+ 					local mid = sp.Y + ss.Y * 0.5
+@@ -9735,7 +9793,7 @@
+ 					st.hold = false
+ 					st.drag = nil
+ 					if st.watch then st.watch:Disconnect() st.watch = nil end
+-					vue.ScrollingEnabled = true
++					viewFor(vue).ScrollingEnabled = true
+ 					latch(-1)
+ 				end
+ 
+@@ -9764,7 +9822,7 @@
+ 						latch(1)
+ 						st.watch = untilReleased(i, releaseDrag)
+ 
+- 						vue.ScrollingEnabled = false
++						viewFor(vue).ScrollingEnabled = false
+ 						updateDrag()
+ 					end)
+ 
+@@ -10121,7 +10179,12 @@
+ 			})
+ 
+ 			local col = lane(cfg.side)
+-			local card, rec = crate(col, 266)
++			local mobile = visualsui.mobile
++			local hit = mobile and math.ceil(44 / sc) or 28
++			local deckY = mobile and 182 + hit or 208
++			local deckHeight = mobile and 2 * hit + 6 or 28
++			local noteY = deckY + deckHeight + 6
++			local card, rec = crate(col, noteY + (mobile and 48 or 34))
+ 
+ 			table.insert(cards, { slot = rec, name = cfg.name, rows = {} })
+ 
+@@ -10198,7 +10261,7 @@
+ 				BackgroundTransparency = 0.3,
+ 				BorderSizePixel = 0,
+ 				CanvasSize = UDim2.new(),
+-				ScrollBarThickness = 0,
++				ScrollBarThickness = mobile and 5 or 3,
+ 				ZIndex = 6,
+ 			}, card)
+ 
+@@ -10239,7 +10302,7 @@
+ 			local field = new("TextBox", {
+ 				Name = rnd(),
+ 				Position = UDim2.fromOffset(10, 174),
+-				Size = UDim2.new(1, -20, 0, 26),
++				Size = UDim2.new(1, -20, 0, mobile and hit or 26),
+ 				BackgroundColor3 = th.head,
+ 				BorderSizePixel = 0,
+ 				ClearTextOnFocus = false,
+@@ -10266,28 +10329,32 @@
+ 
+ 			local deck = new("Frame", {
+ 				Name = rnd(),
+-				Position = UDim2.fromOffset(10, 208),
+-				Size = UDim2.new(1, -20, 0, 28),
++				Position = UDim2.fromOffset(10, deckY),
++				Size = UDim2.new(1, -20, 0, deckHeight),
+ 				BackgroundTransparency = 1,
+ 				BorderSizePixel = 0,
+ 				ZIndex = 6,
+ 			}, card)
+ 
+-			new("UIListLayout", {
++			local columns = mobile and 3 or 6
++			new("UIGridLayout", {
+ 				FillDirection = Enum.FillDirection.Horizontal,
++				FillDirectionMaxCells = columns,
+ 				SortOrder = Enum.SortOrder.LayoutOrder,
+-				Padding = UDim.new(0, 6),
++				CellSize = UDim2.new(1 / columns, -6, 0, hit),
++				CellPadding = UDim2.fromOffset(6, 6),
+ 			}, deck)
+ 
+ 			local note = new("TextLabel", {
+ 				Name = rnd(),
+-				Position = UDim2.fromOffset(11, 242),
+-				Size = UDim2.new(1, -22, 0, 14),
++				Position = UDim2.fromOffset(11, noteY),
++				Size = UDim2.new(1, -22, 0, mobile and 42 or 28),
++				TextWrapped = true,
+ 				BackgroundTransparency = 1,
+ 				Font = Enum.Font.GothamBold,
+ 				Text = "",
+ 				TextColor3 = th.dim,
+-				TextSize = 11,
++				TextSize = mobile and 13 or 11,
+ 				TextTransparency = 1,
+ 				TextTruncate = Enum.TextTruncate.AtEnd,
+ 				TextXAlignment = Enum.TextXAlignment.Left,
+@@ -10302,7 +10369,7 @@
+ 
+ 				local mine = turn
+ 
+-				note.Text = txt
++				note.Text = visualsui.Translate and visualsui:Translate(txt) or txt
+ 				note.TextColor3 = tone or th.dim
+ 
+ 				anim(note, quick, { TextTransparency = 0.2 })
+@@ -10311,7 +10378,7 @@
+ 					return
+ 				end
+ 
+-				task.delay(1.9, function()
++				task.delay(3, function()
+ 					if turn == mine then
+ 						anim(note, soft, { TextTransparency = 1 })
+ 					end
+@@ -10365,21 +10432,23 @@
+ 			end
+ 
+ 			local function keep()
+-				local nm = tidy(field.Text) or mark
++				local nm = tidy(field.Text)
+ 
+ 				if not nm then
+-					say("type a name first")
++					say("Invalid config name")
+ 
+ 					return
+ 				end
+ 
+-				if visualsui:store(nm) then
++				if visualsui.configApplying then say("Load in progress") return end
++				local saved, reason = visualsui:store(nm)
++				if saved then
+ 					mark = nm
+ 
+-					say("saved " .. nm, th.text)
++					say("Config saved", th.text)
+ 					sweep()
+ 				else
+-					say("could not write the file")
++					say(reason or "Write failed")
+ 				end
+ 			end
+ 
+@@ -10390,13 +10459,15 @@
+ 					return
+ 				end
+ 
+-				if visualsui:store(mark) then
++				if visualsui.configApplying then say("Load in progress") return end
++				local saved, reason = visualsui:store(mark)
++				if saved then
+ 					field.Text = mark
+ 
+-					say("overwritten " .. mark, th.text)
++					say("Config overwritten", th.text)
+ 					sweep()
+ 				else
+-					say("could not overwrite the file")
++					say(reason or "Write failed")
+ 				end
+ 			end
+ 
+@@ -10409,10 +10480,11 @@
+ 					return
+ 				end
+ 
+-				if visualsui:fetch(nm) then
++				if visualsui.configApplying then say("Load in progress") return end
++				if visualsui:fetch(nm, true) then
+ 					pin(nm)
+ 
+-					say("loaded " .. nm, th.text)
++					say("Config loaded", th.text)
+ 				else
+ 					local result = visualsui.configResult
+ 					say(result and result.errors and result.errors[1] or "could not read the file")
+@@ -10428,18 +10500,21 @@
+ 					return
+ 				end
+ 
+-				if visualsui:erase(nm) then
+-					if visualsui:autoload() == nm then
+-						visualsui:setautoload(nil)
++				local active, issue = visualsui:autoload()
++				local deleted, reason = visualsui:erase(nm)
++				if deleted then
++					if active == nm then
++						local cleared = visualsui:setautoload(nil)
++						if not cleared then issue = "Autoload not cleared" end
+ 					end
+ 
+ 					mark = nil
+ 					field.Text = ""
+ 
+-					say("deleted " .. nm, th.text)
++					if issue then say("Deleted. Check autoload") else say("Config deleted", th.text) end
+ 					sweep()
+ 				else
+-					say("could not delete the file")
++					say(reason or "Delete failed")
+ 				end
+ 			end
+ 
+@@ -10459,19 +10534,21 @@
+ 				end
+ 
+ 				local was = mark
+-				local res = visualsui:retitle(mark, nm)
+-
+-				if res and visualsui:autoload() == was then
+-					visualsui:setautoload(res)
++				local active, issue = visualsui:autoload()
++				local res, reason = visualsui:retitle(mark, nm)
++				if res and active == was and res ~= was then
++					local updated = visualsui:setautoload(res)
++					if not updated then issue = "Autoload not updated" end
+ 				end
+ 
+ 				if res then
+ 					pin(res)
+ 
+-					say("renamed to " .. res, th.text)
++					if issue then say("Renamed. Check autoload") else say("Config renamed", th.text) end
+ 					sweep()
+ 				else
+-					say("could not rename the file")
++					say(reason or "Rename failed")
++					sweep()
+ 				end
+ 			end
+ 
+@@ -10492,12 +10569,13 @@
+ 
+ 				void.Visible = #ls == 0
+ 
++				local active = visualsui:autoload()
+ 				for i, name in next, ls do
+ 					local r = { name = name, warm = false, cx = {} }
+ 
+ 					r.head = new("Frame", {
+ 						Name = rnd(),
+-						Size = UDim2.new(1, 0, 0, 25),
++						Size = UDim2.new(1, 0, 0, mobile and hit or 25),
+ 						BackgroundColor3 = th.side,
+ 						BackgroundTransparency = 1,
+ 						BorderSizePixel = 0,
+@@ -10545,7 +10623,7 @@
+ 						Position = UDim2.new(0, 9, 0.5, 0),
+ 						Size = UDim2.fromOffset(12, 12),
+ 						BackgroundTransparency = 1,
+-						Image = icon(name == visualsui:autoload() and "star" or "file-text"),
++						Image = icon(name == active and "star" or "file-text"),
+ 						ImageColor3 = th.dim,
+ 						ImageTransparency = 1,
+ 						ScaleType = Enum.ScaleType.Fit,
+@@ -10587,7 +10665,7 @@
+ 						polish(r)
+ 					end))
+ 
+-					table.insert(r.cx, r.btn.MouseButton1Click:Connect(function()
++					table.insert(r.cx, r.btn.Activated:Connect(function()
+ 						local now = os.clock()
+ 
+ 						if mark == r.name and now - (hail or 0) < 0.4 then
+@@ -10620,14 +10698,15 @@
+ 					return
+ 				end
+ 
+-				if visualsui:autoload() == mark then
+-					visualsui:setautoload(nil)
+-
+-					say("auto load off", th.text)
+-				elseif visualsui:setautoload(mark) then
+-					say("auto load: " .. mark, th.text)
++				local active, issue = visualsui:autoload()
++				if issue then say(issue) return end
++				local target = mark
++				if active == mark then target = nil end
++				local ok, reason = visualsui:setautoload(target)
++				if ok then
++					say(target and "Autoload on" or "Autoload off", th.text)
+ 				else
+-					say("could not write the file")
++					say(reason or "Autoload unavailable")
+ 				end
+ 
+ 				fill(visualsui:roster())
+@@ -10635,7 +10714,7 @@
+ 
+ 			local ord = 0
+ 
+-			local function nub(art, label, fn)
++			local function nub(art, label, fn, caption)
+ 				ord += 1
+ 
+ 				local b = new("ImageButton", {
+@@ -10656,7 +10735,7 @@
+ 				local pip = new("ImageLabel", {
+ 					Name = rnd(),
+ 					AnchorPoint = Vector2.new(0.5, 0.5),
+-					Position = UDim2.fromScale(0.5, 0.5),
++					Position = UDim2.fromScale(0.5, mobile and 0.30 or 0.5),
+ 					Size = UDim2.fromOffset(15, 15),
+ 					BackgroundTransparency = 1,
+ 					Image = icon(art),
+@@ -10666,6 +10745,13 @@
+ 					ZIndex = 7,
+ 				}, b)
+ 
++				if mobile then
++					new("TextLabel", {
++						Name = rnd(), Position = UDim2.fromScale(0, 0.52), Size = UDim2.fromScale(1, 0.44),
++						BackgroundTransparency = 1, Font = Enum.Font.GothamMedium, TextSize = 12,
++						TextTruncate = Enum.TextTruncate.AtEnd, TextColor3 = th.text, Text = caption, ZIndex = 7,
++					}, b)
++				end
+ 				conn(b.MouseEnter, function()
+ 					anim(b, soft, { BackgroundTransparency = 0 })
+ 					anim(ring, soft, { Transparency = 0.45 })
+@@ -10682,7 +10768,7 @@
+ 					hush()
+ 				end)
+ 
+-				conn(b.MouseButton1Click, function()
++				conn(b.Activated, function()
+ 					pip.ImageColor3 = th.accent
+ 
+ 					anim(pip, soft, { ImageColor3 = th.text })
+@@ -10695,12 +10781,12 @@
+ 				return b
+ 			end
+ 
+-			nub("save", "save current settings", keep)
+-			nub("folder", "load selected config", draw)
+-			nub("refresh-cw", "overwrite selected config", overwrite)
+-			nub("file-text", "rename selected config", brand)
+-			nub("trash-2", "delete selected config", toss)
+-			nub("star", "auto load selected config on inject", automate)
++			nub("save", "save current settings", keep, "Save")
++			nub("folder", "load selected config", draw, "Load")
++			nub("refresh-cw", "overwrite selected config", overwrite, "Overwrite")
++			nub("file-text", "rename selected config", brand, "Rename")
++			nub("trash-2", "delete selected config", toss, "Delete")
++			nub("star", "auto load selected config on inject", automate, "Auto")
+ 
+ 			conn(field.Focused, function()
+ 				anim(brim, soft, { Transparency = 0.35 })
+@@ -12483,7 +12569,7 @@
+ 
+ 				latch(1)
+ 
+-				col.frame.ScrollingEnabled = false
++				viewFor(col.frame).ScrollingEnabled = false
+ 
+ 				visualsui:chime("tap")
+ 
+@@ -12512,7 +12598,7 @@
+ 
+ 				held = false
+ 
+-				col.frame.ScrollingEnabled = true
++				viewFor(col.frame).ScrollingEnabled = true
+ 
+ 				latch(-1)
+ 
+@@ -15417,6 +15503,7 @@
+ 	pcall(hush)
+ 
+ 	table.clear(eyes)
++	table.clear(configUndo)
+ 	table.clear(hive)
+ 	table.clear(visualsui.pool)
+ 	table.clear(visualsui.order)
+@@ -16262,7 +16349,7 @@
+ 	};
+ end;
+ 
+-local function windowSize(fallback)
++local function windowSize(fallback, factor)
+ 	if not NeverLose.Mobile then return fallback end;
+ 
+ 	local camera = workspace.CurrentCamera;
+@@ -16278,8 +16365,9 @@
+ 
+ 	local inset = game:GetService("GuiService"):GetGuiInset().Y;
+ 	local roomX, roomY = math.max(view.X - 16, 160), math.max(view.Y - inset - 30, 120);
+-	local wide = math.clamp(math.floor(view.X * 0.68), math.min(300, roomX), math.min(540, roomX));
+-	local tall = math.clamp(roomY, math.min(220, roomY), 560);
++	factor = math.clamp(tonumber(factor) or 1, 0.75, 1.5);
++	local wide = math.clamp(math.min(view.X * 0.68, 540) * factor, math.min(360, roomX), roomX);
++	local tall = math.clamp(math.min(roomY, 560) * factor, math.min(260, roomY), roomY);
+ 
+ 	return UDim2.fromOffset(math.floor(wide / scale), math.floor(tall / scale));
+ end;
+@@ -16302,7 +16390,7 @@
+ 		local function fit()
+ 			local inset = GuiService:GetGuiInset().Y;
+ 			pcall(function()
+-				win:setsize(windowSize(win.size or UDim2.fromOffset(640, 520)));
++				win:setsize(windowSize(win.size or UDim2.fromOffset(640, 520), win.menuFactor));
+ 				win.shell.Position = UDim2.new(0.5, 0, 0.5, math.floor(inset / 2));
+ 			end);
+ 		end;
+@@ -16444,8 +16532,12 @@
+ 		return false;
+ 	end;
+ 
+-	function Window:SetSize(size)
+-		if typeof(size) ~= "UDim2" or NeverLose.Mobile then return end;
++	function Window:SetSize(size, factor)
++		if typeof(size) ~= "UDim2" then return end;
++		if NeverLose.Mobile then
++			win.menuFactor = factor or win.menuFactor or 1;
++			size = windowSize(size, win.menuFactor);
++		end;
+ 
+ 		pcall(function() win:setsize(size) end);
+ 	end;
+@@ -20379,6 +20471,65 @@
+ Selected player is chosen in the Players tab; team checks still apply.	Игрок выбирается во вкладке Players; проверка команды продолжает действовать.
+ On touch, choose Always or Hold shortcut; add the hold button in Controls / Mobile buttons.	На телефоне выбери Always или Hold shortcut; кнопку удержания добавь в «Управление / Кнопки телефона».
+ Requires a focused game window and an equipped gun. On touch, choose Always or Hold shortcut; add its button in Controls / Mobile buttons.	Нужно взять оружие и открыть игровое окно. На телефоне выбери Always или Hold shortcut; кнопку добавь в «Управление / Кнопки телефона».
++Could not open settings	Не удалось открыть настройки
++Settings are unavailable	Настройки недоступны
++Enabled Functions List	Список активных функций
++Move	Движение
++Cam	Камера
++Visual	Визуалы
++Search by name or section	Название или раздел
++Favorites are saved with the shared config.	Для сохранения избранного сохраните общий конфиг.
++Use Move buttons to reveal hidden or transparent buttons while editing.	Режим перемещения временно покажет скрытые и прозрачные кнопки.
++Menu size is limited by the screen.	Размер меню ограничен экраном.
++Overwrite	Обнов.
++Rename	Имя
++Auto	Авто
++Invalid config name	Недопустимое имя конфига
++Write failed	Ошибка записи
++Write not verified	Запись не подтверждена
++Cannot check file	Не удалось проверить файл
++Delete unavailable	Удаление недоступно
++Delete failed	Ошибка удаления
++Delete not verified	Удаление не подтверждено
++Cannot read autoload	Ошибка чтения автозагрузки
++Invalid autoload name	Ошибочное имя в автозагрузке
++Autoload unavailable	Автозагрузка недоступна
++Cannot check folder	Не удалось проверить папку
++Cannot create folder	Не удалось создать папку
++Cannot encode config	Ошибка упаковки конфига
++Name already used	Имя уже занято
++Cannot read config	Ошибка чтения конфига
++Copy saved, check original	Копия создана. Проверьте оригинал
++Deleted. Check autoload	Удалено. Проверьте автозагрузку
++Config deleted	Конфиг удалён
++Renamed. Check autoload	Имя изменено. Проверьте автозагрузку
++Config renamed	Конфиг переименован
++Rename failed	Ошибка переименования
++Autoload on	Автозагрузка включена
++Autoload off	Автозагрузка выключена
++select a config first	Выберите конфиг
++type a new name	Введите новое имя
++Session recovery	Восстановление за сеанс
++Undo up to three manual loads per type. Files stay unchanged. History clears on unload.	Можно отменить по три ручные загрузки каждого типа. Файлы не изменятся. При выгрузке история очистится.
++Undo config load	Отменить загрузку конфига
++Undo button load	Вернуть прежние кнопки
++Undo keybind load	Вернуть прежние клавиши
++Load in progress	Идёт загрузка
++Nothing to restore	История пуста
++Restore failed	Сбой восстановления
++Settings restored	Настройки восстановлены
++Config saved	Конфиг сохранён
++Config overwritten	Конфиг обновлён
++Config loaded	Конфиг загружен
++Config file not found	Конфиг не найден
++Config name or file API unavailable	Проверьте имя и доступ к файлам
++Invalid or damaged config	Конфиг повреждён
++save current settings	Сохранить текущие настройки
++load selected config	Загрузить выбранный конфиг
++overwrite selected config	Перезаписать выбранный конфиг
++rename selected config	Переименовать конфиг
++delete selected config	Удалить выбранный конфиг
++auto load selected config on inject	Загружать при запуске
+ Quick Feature Search	Быстрый поиск функций
+ Favorite features	Избранные функции
+ Use the star beside a search result to add or remove a favorite.	Нажми звезду рядом с результатом поиска, чтобы добавить или убрать избранное.
+@@ -20640,6 +20791,7 @@
+ 		env.PHONEIXE_LANGUAGE = language;
+ 		for _, object in ipairs(root:GetDescendants()) do register(object) end;
+ 		for object, record in pairs(records) do refreshObject(object, record) end;
++		if lib.refreshHomeLanguage then pcall(lib.refreshHomeLanguage) end;
+ 		for button in pairs(buttons) do
+ 			if button.Parent then button.Text = language .. " / " .. (language == "RU" and "EN" or "RU") end;
+ 		end;
+@@ -43022,10 +43174,12 @@
+ 		Window:SetSize(UDim2.fromOffset(
+ 			math.min(math.floor(660 * factor), math.max(math.floor(view.X - 40), 420)),
+ 			math.min(math.floor(540 * factor), math.max(math.floor(view.Y - 60), 340))
+-		));
++		), factor);
+ 	end,
+ });
+ 
++Window.UserSettings:AddLabel("Menu size is limited by the screen.", true);
++
+ Window.UserSettings:AddLabel("Menu Keybind"):AddKeybind({
+ 	Default = "RightShift",
+ 	Flag = "menu_keybind",
+@@ -45027,7 +45181,7 @@
+ 			end;
+ 		end;
+ 
+-		local ok, result = pcall(store, lib, name);
++		local ok, result, detail = pcall(store, lib, name);
+ 
+ 		for id, get in pairs(saved) do
+ 			local entry = lib.pool[id];
+@@ -45035,7 +45189,8 @@
+ 			if entry then entry.get = get end;
+ 		end;
+ 
+-		return ok and result or nil;
++		if not ok then return nil, "Write failed" end;
++		return result, detail;
+ 	end;
+ 
+ 	Window:AddConfigCard();
+@@ -45340,8 +45495,11 @@
+     end
+     return attach(self, state)
+ end
++function Group:AddHint(text)
++    return self.tab:AddLabel(text, true)
++end
+ function Group:AddLabel(text)
+-    self.tab:AddLabel(text, true)
++    self.tab:AddLabel(text)
+     return attach(self, {})
+ end
+ function Group:AddButton(config) return self.tab:AddButton(config) end
+@@ -45938,7 +46096,7 @@
+     function proxy:AddColorPicker(id,cfg) cfg=cfg or {}; return section:AddLabel(cfg.Title or id):AddColorPicker({Flag=id,Name=cfg.Title or id,Default=cfg.Default,Transparency=cfg.Transparency,Callback=cfg.Callback}) end
+     function proxy:AddKeyPicker(id,cfg) cfg=cfg or {}; return section:AddLabel(cfg.Text or id):AddKeybind({Flag=id,Default=cfg.Mode or cfg.Default,Callback=cfg.Callback}) end
+     function proxy:AddInput(id,cfg) cfg=cfg or {}; return section:AddLabel(cfg.Text or id):AddTextInput({Flag=id,Default=cfg.Default,Placeholder=cfg.Placeholder,Callback=cfg.Callback}) end
+-    function proxy:AddLabel(text) return section:AddLabel(text) end
++    function proxy:AddLabel(text, wrapText) return section:AddLabel(text, wrapText) end
+     function proxy:AddButton(cfg) cfg=cfg or {}; return section:AddButton({Name=cfg.Text or cfg.Name or "Button",Icon=cfg.Icon,Callback=cfg.Func or cfg.Callback}) end
+     return proxy
+ end
+@@ -45994,12 +46152,15 @@
+         if item.flag == flag and item.kind == "toggle" and type(item.open) == "function" then
+             local section = type(item.path) == "string" and item.path:match("([^/]+)$") or nil
+             section = section and section:match("^%s*(.-)%s*$") or item.term
+-            local ok = pcall(item.open, showAll and "" or section)
+-            if not ok then notify("Quick controls", "Could not open settings") end
+-            return ok
++            local ok, result = pcall(item.open, showAll and "" or section)
++            if not ok or result == false then
++                Config.ControlError("Quick Feature Search", "Could not open settings", item.name)
++                return false
++            end
++            return true
+         end
+     end
+-    notify("Quick controls", "Settings are unavailable")
++    Config.ControlError("Quick Feature Search", "Settings are unavailable", flag)
+     return false
+ end
+ ;(function()
+@@ -47572,7 +47733,7 @@
+     for _, spec in ipairs(actions) do table.insert(names, spec.title); byTitle[spec.title] = spec; byId[spec.id] = spec end
+     local bindGroup = Tabs.Keybind:AddLeftGroupbox("Keyboard", "keyboard")
+     bindGroup:AddToggle("KB_On", { Text = "Enable custom keybinds", Default = true })
+-    bindGroup:AddLabel("Select a feature, press Bind, then press a key or mouse button. Escape cancels. Close the menu to use binds.", true)
++    bindGroup:AddHint("Select a feature, press Bind, then press a key or mouse button. Escape cancels. Close the menu to use binds.")
+     local refreshBind = function() end
+     local captureId, completedAt = nil, -math.huge
+     local mouseNames = { MouseButton1 = true, MouseButton2 = true, MouseButton3 = true }
+@@ -47622,10 +47783,10 @@
+     end
+     local function applyBindingSnapshot(data)
+         captureId, Config.AimHold.key = nil, nil
+-        for _, spec in ipairs(actions) do Options["KB_" .. spec.id]:SetValue("None") end
++        for _, spec in ipairs(actions) do assert(Options["KB_" .. spec.id]:SetValue("None"), "key unavailable") end
+         for _, spec in ipairs(actions) do
+             local value = data.bindings[spec.id]
+-            if value then Options["KB_" .. spec.id]:SetValue(value) end
++            if value then assert(Options["KB_" .. spec.id]:SetValue(value), "key unavailable") end
+         end
+         refreshBind()
+     end
+@@ -47753,8 +47914,8 @@
+     touchGroup:AddToggle("MB_Show", { Text = "Show touch buttons", Default = UIS.TouchEnabled })
+     touchGroup:AddToggle("MB_Edit", { Text = "Move buttons", Default = false })
+     touchGroup:AddSlider("MB_Transparency", { Text = "Button transparency", Default = 0.15, Min = 0, Max = 1, Rounding = 2 })
+-    touchGroup:AddLabel("Drag in Move mode; save positions with the shared config.", true)
+-    touchGroup:AddLabel("Tap Done moving and close the menu to use the buttons again.", true)
++    touchGroup:AddHint("Use Move buttons to reveal hidden or transparent buttons while editing.")
++    touchGroup:AddHint("Tap Done moving and close the menu to use the buttons again.")
+     local screen = Instance.new("ScreenGui")
+     screen.Name, screen.ResetOnSpawn, screen.IgnoreGuiInset = "AusterityTouchShortcuts", false, true
+     screen.DisplayOrder, screen.ZIndexBehavior = 100, Enum.ZIndexBehavior.Sibling
+@@ -47764,7 +47925,8 @@
+     local positions, buttons = {}, {}
+     local storageFile, hs = "Austerity_mobile_buttons.json", svc("HttpService")
+     local function buttonDimensions(size)
+-        return math.floor(size * 1.6 + 0.5), math.floor(size * 0.8 + 0.5)
++        local height = math.floor(size * 0.8 + 0.5)
++        return math.floor(size * 1.6 + 0.5), IS_MOBILE and math.max(44, height) or height
+     end
+     local function defaultPosition(i, spec, gridSize)
+         local viewport = Camera and Camera.ViewportSize
+@@ -47840,14 +48002,16 @@
+     local function getMobileSnapshot()
+         local visible = {}
+         for _, spec in ipairs(actions) do visible[spec.id] = T("MB_" .. spec.id) end
+-        return { version = 1, positions = positions, sizes = mobileSizes, visible = visible }
++        local savedPositions = {}
++        for id, pos in pairs(positions) do savedPositions[id] = { x = pos.x, y = pos.y } end
++        return { version = 1, positions = savedPositions, sizes = table.clone(mobileSizes), visible = visible }
+     end
+     local function applyMobileSnapshot(saved)
+         for _, spec in ipairs(actions) do
+             local p, size, visible = saved.positions[spec.id], saved.sizes[spec.id], saved.visible[spec.id]
+             if p then positions[spec.id] = { x = math.clamp(p.x, 0, 1), y = math.clamp(p.y, 0, 1) } end
+             if size then mobileSizes[spec.id] = math.clamp(size, 40, 84) end
+-            if type(visible) == "boolean" then Toggles["MB_" .. spec.id]:SetValue(visible) end
++            if type(visible) == "boolean" then assert(Toggles["MB_" .. spec.id]:SetValue(visible), "visibility unavailable") end
+         end
+         task.defer(function() if not Unloaded then syncMobileSize() end end)
+     end
+@@ -47867,7 +48031,7 @@
+     do
+         local card = Window:AddConfigCard()
+         local profiles = wrap(controlSection(card:AddSection("Control profiles", "right")))
+-        profiles:AddLabel("Save or load buttons and keybinds separately. These files do not change other settings.", true)
++        profiles:AddHint("Save or load buttons and keybinds separately. These files do not change other settings.")
+         profiles:AddInput("CTRL_ProfileName", { Text = "Control profile name", Default = "default", Placeholder = "Profile name" })
+ 
+         local function profilePath(kind, name)
+@@ -47913,22 +48077,36 @@
+             local data = snapshot(kind)
+             if not validProfile(data, kind) then return false, "Invalid current settings" end
+             local ok, encoded = pcall(function() return hs:JSONEncode(data) end)
+-            if not ok or type(encoded) ~= "string" or #encoded > 65536 then return false, "Could not encode profile" end
+-            local wrote = pcall(writefile, path, encoded)
+-            if not wrote then return false, "Could not write profile" end
++            if not ok or type(encoded) ~= "string" or #encoded == 0 or #encoded > 65536 then return false, "Could not encode profile" end
++            local wrote, result = pcall(writefile, path, encoded)
++            if not wrote or result == false then return false, "Could not write profile" end
+             local read, actual = pcall(readfile, path)
+             if not read or actual ~= encoded then return false, "Saved file could not be verified" end
+             return true, path
+         end
+-        local function loadProfile(kind)
+-            local path = profilePath(kind, O("CTRL_ProfileName"))
+-            if not path then return false, "Invalid profile name" end
+-            if type(readfile) ~= "function" then return false, "File access unavailable" end
+-            local read, encoded = pcall(readfile, path)
+-            if not read or type(encoded) ~= "string" or #encoded > 65536 then return false, "Profile unavailable or too large" end
+-            local decoded, data = pcall(function() return hs:JSONDecode(encoded) end)
+-            if not decoded or not validProfile(data, kind) then return false, "Invalid profile" end
+-            local copied, previous = pcall(function() return hs:JSONDecode(hs:JSONEncode(snapshot(kind))) end)
++        local history = { buttons = {}, keybinds = {} }
++        table.insert(Cleanup, function()
++            table.clear(history.buttons)
++            table.clear(history.keybinds)
++        end)
++        local function loadProfile(kind, undo)
++            local stack = history[kind]
++            local path, data
++            if undo then
++                data = stack[#stack]
++                if not data then return false, "Nothing to restore" end
++            else
++                path = profilePath(kind, O("CTRL_ProfileName"))
++                if not path then return false, "Invalid profile name" end
++                if type(readfile) ~= "function" then return false, "File access unavailable" end
++                local read, encoded = pcall(readfile, path)
++                if not read or type(encoded) ~= "string" or #encoded > 65536 then return false, "Profile unavailable or too large" end
++                local decoded, value = pcall(function() return hs:JSONDecode(encoded) end)
++                if not decoded then return false, "Invalid profile" end
++                data = value
++            end
++            if not validProfile(data, kind) then return false, "Invalid profile" end
++            local copied, previous = pcall(snapshot, kind)
+             if not copied or not validProfile(previous, kind) then return false, "Could not back up current settings" end
+             local ok, err = pcall(applyProfile, data, kind)
+             if not ok then
+@@ -47936,10 +48114,24 @@
+                 warn("[Austerity] Control profile: " .. tostring(err))
+                 return false, restored and "Load failed; previous settings restored" or "Load failed; restore failed"
+             end
++            if undo then
++                table.remove(stack)
++                return true, "Settings restored"
++            end
++            table.insert(stack, previous)
++            if #stack > 3 then table.remove(stack, 1) end
+             return true, path
+         end
++        local function undoProfile(kind)
++            return loadProfile(kind, true)
++        end
+         local function reportProfile(label, operation, kind)
+-            local ok, detail = operation(kind)
++            local ok, detail
++            if NeverLose.Lib.configApplying then
++                ok, detail = false, "Load in progress"
++            else
++                ok, detail = operation(kind)
++            end
+             local function tr(value)
+                 if type(NeverLose.Lib.Translate) == "function" then return NeverLose.Lib:Translate(value) end
+                 return value
+@@ -47950,6 +48142,14 @@
+         profiles:AddButton({ Text = "Load button profile", Func = function() reportProfile("Buttons", loadProfile, "buttons") end })
+         profiles:AddButton({ Text = "Save keybind profile", Func = function() reportProfile("Keybinds", saveProfile, "keybinds") end })
+         profiles:AddButton({ Text = "Load keybind profile", Func = function() reportProfile("Keybinds", loadProfile, "keybinds") end })
++
++        local recovery = wrap(controlSection(card:AddSection("Session recovery", "left")))
++        recovery:AddHint("Undo up to three manual loads per type. Files stay unchanged. History clears on unload.")
++        recovery:AddButton({ Text = "Undo config load", Func = function()
++            reportProfile("Configs", function() return NeverLose.Lib:undoConfigLoad() end)
++        end })
++        recovery:AddButton({ Text = "Undo button load", Func = function() reportProfile("Buttons", undoProfile, "buttons") end })
++        recovery:AddButton({ Text = "Undo keybind load", Func = function() reportProfile("Keybinds", undoProfile, "keybinds") end })
+     end
+     syncMobileSize = function()
+         local spec = byTitle[O("MB_Feature")]
+@@ -48057,7 +48257,11 @@
+         local name = inputName(input)
+         if name and Config.AimHold.key == name then Config.AimHold.key = nil end
+     end))
+-    track(UIS.WindowFocusReleased:Connect(function() drag = nil; Config.AimHold.touch, Config.AimHold.key = nil, nil end))
++    track(UIS.WindowFocusReleased:Connect(function()
++        drag = nil
++        Config.AimHold.touch, Config.AimHold.key = nil, nil
++        if captureId then captureId = nil; refreshBind() end
++    end))
+     touchGroup:AddButton({ Text = "Arrange visible buttons", Func = function()
+         drag = nil
+         local index = 0
+@@ -48095,7 +48299,7 @@
+             local isAction = spec.action ~= nil
+             local flashing = item.flashUntil and nowClk < item.flashUntil
+             local on = (toggle and toggle.Value == true) or (spec.hold and Config.AimHoldActive()) or flashing
+-            item.button.Visible = T("MB_Show") and T("MB_" .. spec.id) and (not Library.Toggled or T("MB_Edit"))
++            item.button.Visible = T("MB_" .. spec.id) and (T("MB_Edit") or (T("MB_Show") and not Library.Toggled))
+             item.button.BackgroundTransparency = buttonTransparency
+             item.label.TextTransparency = item.button.BackgroundTransparency
+             item.dot.BackgroundTransparency = item.button.BackgroundTransparency
+@@ -54956,17 +55160,30 @@
+         { id = "AF_On", label = "Auto Farm Items" },
+         { id = "EX_InstPrompt", label = "Instant Prompts (0s)" },
+     }
++    local touchSize = IS_MOBILE and math.ceil(44 / math.clamp(tonumber(NeverLose.Lib.scale) or 1, 0.5, 1)) or 40
++    local textSize = IS_MOBILE and 14 or 11
++    local gutter = touchSize + 4
+     local quickBtns = {}
+     if gQuick.tab and gQuick.tab.Container then
+         local grid = Instance.new("Frame")
+-        grid.Size = UDim2.new(1, 0, 0, math.ceil(#quickMap / 2) * 32 + 4)
+         grid.BackgroundTransparency = 1
+         grid.Parent = gQuick.tab.Container
+         local gl = Instance.new("UIGridLayout")
+-        gl.CellSize = UDim2.new(0.5, -3, 0, 28)
+         gl.CellPadding = UDim2.fromOffset(5, 4)
+         gl.SortOrder = Enum.SortOrder.LayoutOrder
+         gl.Parent = grid
++        local quickColumns
++        local function fitQuick()
++            local cols = grid.AbsoluteSize.X < 200 and 1 or 2
++            if quickColumns == cols then return end
++            quickColumns = cols
++            local height = IS_MOBILE and touchSize or 28
++            gl.CellSize = UDim2.new(1 / cols, cols == 1 and 0 or -3, 0, height)
++            grid.Size = UDim2.new(1, 0, 0, math.ceil(#quickMap / cols) * (height + 4) + 4)
++            gQuick.tab:Resize()
++        end
++        grid:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitQuick)
++        fitQuick()
+         for idx, spec in ipairs(quickMap) do
+             local b = Instance.new("TextButton")
+             b.LayoutOrder, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = idx, "", SURF, 0, false
+@@ -54977,7 +55194,7 @@
+             local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(1, 0); dc.Parent = dot; dot.Parent = b
+             local lbl = Instance.new("TextLabel")
+             lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(18, 0), UDim2.new(1, -22, 1, 0)
+-            lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.Code, 11, WHITE, Enum.TextXAlignment.Left
++            lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.Code, textSize, WHITE, Enum.TextXAlignment.Left
+             lbl.TextTruncate, lbl.Text, lbl.Parent = Enum.TextTruncate.AtEnd, spec.label, b
+             b.Activated:Connect(function()
+                 local tg = Toggles[spec.id]
+@@ -55129,7 +55346,7 @@
+     end, validFavoriteData)
+     local function addFavoriteStar(parent, flag)
+         local star = Instance.new("TextButton")
+-        star.AnchorPoint, star.Position, star.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, 40, 1, 0)
++        star.AnchorPoint, star.Position, star.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, touchSize, 1, 0)
+         star.BackgroundColor3, star.BorderSizePixel, star.TextColor3 = SURF, 0, WHITE
+         star.Font, star.TextSize = Enum.Font.GothamMedium, 20
+         star.Text = favoriteContains(flag) and "★" or "☆"
+@@ -55165,7 +55382,8 @@
+         local alias = searchAliases[item.flag]
+         local haystack = searchFold(table.concat({ item.name or "", searchTranslate(item.name), item.path or "",
+             translatedSearchPath(item.path), item.flag or "", alias and alias.name or "",
+-            alias and searchTranslate(alias.name) or "", alias and alias.tag or "" }, " "))
++            alias and searchTranslate(alias.name) or "", alias and alias.tag or "",
++            alias and searchTranslate(alias.tag) or "" }, " "))
+         for word in query:gmatch("%S+") do
+             if not haystack:find(word, 1, true) then return false end
+         end
+@@ -55173,6 +55391,7 @@
+     end
+     local function searchRank(item, query)
+         local alias = searchAliases[item.flag]
++        if item.flag ~= "" and searchFold(item.flag) == query then return 0 end
+         local names = { item.name or "", searchTranslate(item.name), alias and alias.name or "",
+             alias and searchTranslate(alias.name) or "" }
+         local rank = 3
+@@ -55188,19 +55407,21 @@
+         return rank
+     end
+     if gFavorites.tab and gFavorites.tab.Container then
+-        gFavorites:AddLabel("Use the star beside a search result to add or remove a favorite.", true)
++        gFavorites:AddHint("Use the star beside a search result to add or remove a favorite.")
++        gFavorites:AddHint("Favorites are saved with the shared config.")
+         local list = Instance.new("ScrollingFrame")
+-        list.Size, list.BackgroundTransparency, list.BorderSizePixel = UDim2.new(1, 0, 0, 140), 1, 0
+-        list.ScrollBarThickness, list.CanvasSize, list.AutomaticCanvasSize = 3, UDim2.new(), Enum.AutomaticSize.Y
+-        list.Parent = gFavorites.tab.Container
++        list.Size, list.BackgroundTransparency, list.BorderSizePixel = UDim2.new(1, 0, 0, IS_MOBILE and (touchSize + 4) * 3 or 140), 1, 0
++        list.ScrollBarThickness, list.CanvasSize, list.AutomaticCanvasSize = IS_MOBILE and 5 or 3, UDim2.new(), Enum.AutomaticSize.Y
++        list.LayoutOrder, list.Parent = 3, gFavorites.tab.Container
+         local layout = Instance.new("UIListLayout")
+         layout.Padding, layout.SortOrder, layout.Parent = UDim.new(0, 4), Enum.SortOrder.LayoutOrder, list
+         refreshFavorites = function()
+             for _, child in ipairs(list:GetChildren()) do if child ~= layout then child:Destroy() end end
+             if #favoriteFlags == 0 then
+                 local empty = Instance.new("TextLabel")
+-                empty.Size, empty.BackgroundTransparency = UDim2.new(1, -6, 0, 32), 1
+-                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, 11, MUTED
++                empty.Size, empty.BackgroundTransparency = UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 32), 1
++                empty.TextWrapped = true
++                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, textSize, MUTED
+                 empty.Text = searchTranslate("No favorite features yet")
+                 empty.Parent = list
+             end
+@@ -55211,23 +55432,26 @@
+                 end
+                 local alias = searchAliases[flag]
+                 local row = Instance.new("Frame")
+-                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 32), 1
++                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 32), 1
+                 row.Parent = list
+                 local open = Instance.new("TextButton")
+-                open.Size, open.BackgroundColor3, open.BorderSizePixel = UDim2.new(1, -44, 1, 0), SURF, 0
+-                open.Font, open.TextSize, open.TextColor3 = Enum.Font.Code, 11, WHITE
++                open.Size, open.BackgroundColor3, open.BorderSizePixel = UDim2.new(1, -gutter, 1, 0), SURF, 0
++                open.Font, open.TextSize, open.TextColor3 = Enum.Font.Code, textSize, WHITE
+                 open.TextTruncate = Enum.TextTruncate.AtEnd
+                 local name = alias and searchTranslate(alias.name) or (item and searchTranslate(item.name)) or flag
++                if alias and item and name == alias.name and searchTranslate(item.name) ~= item.name then
++                    name = searchTranslate(item.name)
++                end
+                 if not alias and item then
+-                    local section = item.path:match("([^/]+)$") or ""
++                    local section = tostring(item.path or ""):match("([^/]+)$") or ""
+                     section = section:match("^%s*(.-)%s*$") or section
+                     if section ~= "" then name ..= " · " .. searchTranslate(section) end
+                 end
+                 open.Text = name
+                 open.Parent = row
+-                open.Activated:Connect(function() Config.OpenFeatureSettings(flag, true) end)
++                open.Activated:Connect(function() Config.OpenFeatureSettings(flag) end)
+                 local remove = Instance.new("TextButton")
+-                remove.AnchorPoint, remove.Position, remove.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, 40, 1, 0)
++                remove.AnchorPoint, remove.Position, remove.Size = Vector2.new(1, 0), UDim2.new(1, 0, 0, 0), UDim2.new(0, touchSize, 1, 0)
+                 remove.BackgroundColor3, remove.BorderSizePixel, remove.TextColor3 = SURF, 0, WHITE
+                 remove.Font, remove.TextSize, remove.Text, remove.Parent = Enum.Font.GothamMedium, 20, "×", row
+                 remove.Activated:Connect(function() toggleFavorite(flag) end)
+@@ -55237,20 +55461,20 @@
+         pcall(function() gFavorites.tab:Resize() end)
+     end
+     if gSearch.tab and gSearch.tab.Container then
+-        gSearch:AddLabel("Tap a result to open its settings. Use Quick Controls to switch functions on or off.", true)
++        gSearch:AddHint("Tap a result to open its settings. Use Quick Controls to switch functions on or off.")
+         local wrap = Instance.new("Frame")
+         wrap.Size = UDim2.new(1, 0, 0, IS_MOBILE and 255 or 340)
+         wrap.BackgroundTransparency = 1
+-        wrap.Parent = gSearch.tab.Container
++        wrap.LayoutOrder, wrap.Parent = 2, gSearch.tab.Container
+ 
+         local sb = Instance.new("TextBox")
+-        local searchHeight = IS_MOBILE and 40 or 28
+-        local clearWidth = IS_MOBILE and 40 or 34
++        local searchHeight = IS_MOBILE and touchSize or 28
++        local clearWidth = IS_MOBILE and touchSize or 34
+         sb.Size, sb.Position = UDim2.new(1, -clearWidth - 4, 0, searchHeight), UDim2.fromOffset(0, 0)
+         sb.BackgroundColor3, sb.BorderSizePixel = SURF, 0
+-        sb.Font, sb.TextSize, sb.TextXAlignment = Enum.Font.Code, 11, Enum.TextXAlignment.Left
++        sb.Font, sb.TextSize, sb.TextXAlignment = Enum.Font.Code, textSize, Enum.TextXAlignment.Left
+         sb.TextColor3, sb.PlaceholderColor3 = WHITE, MUTED
+-        sb.ClearTextOnFocus, sb.Text, sb.PlaceholderText = false, "", "Search any feature (fly, esp, heal...)"
++        sb.ClearTextOnFocus, sb.Text, sb.PlaceholderText = false, "", "Search by name or section"
+         local ss = Instance.new("UIStroke"); ss.Color = BORDER; ss.Thickness = 1; ss.Parent = sb
+         sb.Parent = wrap
+         searchBox = sb
+@@ -55261,30 +55485,44 @@
+         clear.BackgroundColor3, clear.BorderSizePixel, clear.TextColor3 = SURF, 0, WHITE
+         clear.Font, clear.TextSize = Enum.Font.GothamMedium, 20
+         clear.Parent = wrap
+-        clear.Activated:Connect(function() sb.Text = "" end)
++        clear.Activated:Connect(function()
++            sb.Text = ""
++            if sb:IsFocused() then sb:ReleaseFocus() end
++        end)
+ 
+         local sf = Instance.new("ScrollingFrame")
+         sf.Position, sf.Size = UDim2.fromOffset(0, searchHeight + 4), UDim2.new(1, 0, 1, -searchHeight - 4)
+         sf.BackgroundTransparency, sf.BorderSizePixel = 1, 0
+-        sf.ScrollBarThickness, sf.CanvasSize, sf.AutomaticCanvasSize = 3, UDim2.new(), Enum.AutomaticSize.Y
++        sf.ScrollBarThickness, sf.CanvasSize, sf.AutomaticCanvasSize = IS_MOBILE and 5 or 3, UDim2.new(), Enum.AutomaticSize.Y
+         sf.Parent = wrap
+         local lay = Instance.new("UIListLayout"); lay.Padding, lay.SortOrder, lay.Parent = UDim.new(0, 4), Enum.SortOrder.LayoutOrder, sf
+ 
+         for i, item in ipairs(searchCatalog) do
+             local row = Instance.new("Frame")
+-            row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 40 or 28), 1
++            row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 28), 1
+             row.Parent = sf
+             local b = Instance.new("TextButton")
+-            b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = UDim2.new(1, -44, 1, 0), "", SURF, 0, false
++            b.Size, b.Text, b.BackgroundColor3, b.BorderSizePixel, b.AutoButtonColor = UDim2.new(1, -gutter, 1, 0), "", SURF, 0, false
+             local bc = Instance.new("UICorner"); bc.CornerRadius = UDim.new(0, 3); bc.Parent = b
+             local bs = Instance.new("UIStroke"); bs.Color = BORDER; bs.Thickness = 1; bs.Parent = b
+             local lbl = Instance.new("TextLabel")
+-            lbl.BackgroundTransparency, lbl.Position, lbl.Size = 1, UDim2.fromOffset(8, 0), UDim2.new(1, -78, 1, 0)
+-            lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.Code, 11, WHITE, Enum.TextXAlignment.Left
++            lbl.BackgroundTransparency, lbl.Position = 1, UDim2.fromOffset(6, 0)
++            lbl.Size = UDim2.new(1, -46, IS_MOBILE and 0.58 or 1, 0)
++            lbl.Font, lbl.TextSize, lbl.TextColor3, lbl.TextXAlignment = Enum.Font.Code, textSize, WHITE, Enum.TextXAlignment.Left
+             lbl.TextTruncate, lbl.Text, lbl.Parent = Enum.TextTruncate.AtEnd, item.name, b
+             local tag = Instance.new("TextLabel")
+-            tag.AnchorPoint, tag.Position, tag.Size = Vector2.new(1, 0.5), UDim2.new(1, -40, 0.5, 0), UDim2.fromOffset(38, 16)
+-            tag.BackgroundTransparency, tag.Font, tag.TextSize, tag.TextColor3 = 1, Enum.Font.Code, 9, MUTED
++            tag.Position, tag.Size = UDim2.new(0, 6, 0.55, 0), UDim2.new(1, -46, 0.45, 0)
++            tag.TextXAlignment, tag.TextTruncate = Enum.TextXAlignment.Left, Enum.TextTruncate.AtEnd
++            if not IS_MOBILE then
++                local function fitTag()
++                    tag.Visible = b.AbsoluteSize.X >= 230
++                    tag.Position, tag.Size = UDim2.new(1, -106, 0, 0), UDim2.new(0, 64, 1, 0)
++                    lbl.Size = UDim2.new(1, tag.Visible and -116 or -46, 1, 0)
++                end
++                b:GetPropertyChangedSignal("AbsoluteSize"):Connect(fitTag)
++                fitTag()
++            end
++            tag.BackgroundTransparency, tag.Font, tag.TextSize, tag.TextColor3 = 1, Enum.Font.Code, IS_MOBILE and 12 or 9, MUTED
+             tag.Text = item.tag; tag.Parent = b
+             local stateLbl = Instance.new("TextLabel")
+             stateLbl.AnchorPoint, stateLbl.Position, stateLbl.Size = Vector2.new(1, 0.5), UDim2.new(1, -6, 0.5, 0), UDim2.fromOffset(30, 18)
+@@ -55293,6 +55531,7 @@
+             stateLbl.Parent = b
+ 
+             b.Activated:Connect(function()
++                if sb:IsFocused() then sb:ReleaseFocus() end
+                 Config.OpenFeatureSettings(item.id)
+             end)
+             b.Parent = row
+@@ -55302,7 +55541,7 @@
+ 
+         local matches, searchGeneration = {}, 0
+         local function refreshSearch()
+-            local q = searchFold(sb.Text):gsub("^%s+", ""):gsub("%s+$", "")
++            local q = searchFold(sb.Text):gsub("%s+", " "):match("^%s*(.-)%s*$")
+             sf.CanvasPosition = Vector2.new(0, 0)
+             for _, r in ipairs(searchRows) do r.row.Visible = q == "" end
+             for _, item in ipairs(matches) do item:Destroy() end
+@@ -55321,8 +55560,9 @@
+             end)
+             if #found == 0 then
+                 local empty = Instance.new("TextLabel")
+-                empty.LayoutOrder, empty.Size, empty.BackgroundTransparency = 1, UDim2.new(1, -6, 0, 32), 1
+-                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, 11, MUTED
++                empty.LayoutOrder, empty.Size, empty.BackgroundTransparency = 1, UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 32), 1
++                empty.TextWrapped = true
++                empty.Font, empty.TextSize, empty.TextColor3 = Enum.Font.GothamMedium, textSize, MUTED
+                 empty.Text = searchTranslate("No matches; try a shorter or different search.")
+                 empty.Parent = sf
+                 matches[#matches + 1] = empty
+@@ -55331,31 +55571,38 @@
+                 local item = found[i].item
+                 local canFavorite = item.kind == "toggle" and item.flag ~= ""
+                 local row = Instance.new("Frame")
+-                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and 46 or 42), 1
++                row.LayoutOrder, row.Size, row.BackgroundTransparency = i, UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 42), 1
+                 row.Parent = sf
+                 local button = Instance.new("TextButton")
+-                button.Size, button.Text = UDim2.new(1, canFavorite and -44 or 0, 1, 0), ""
++                button.Size, button.Text = UDim2.new(1, canFavorite and -gutter or 0, 1, 0), ""
+                 button.BackgroundColor3, button.BorderSizePixel, button.AutoButtonColor = SURF, 0, true
+                 local label = Instance.new("TextLabel")
+                 label.BackgroundTransparency, label.Position, label.Size = 1, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 18)
+-                label.Font, label.TextSize, label.TextColor3, label.TextXAlignment = Enum.Font.GothamMedium, 11, WHITE, Enum.TextXAlignment.Left
++                label.Font, label.TextSize, label.TextColor3, label.TextXAlignment = Enum.Font.GothamMedium, textSize, WHITE, Enum.TextXAlignment.Left
+                 local shown = searchTranslate(item.name)
+                 local alias = searchAliases[item.flag]
+                 if alias and alias.name ~= item.name then shown = searchTranslate(alias.name) .. " — " .. shown end
+                 label.TextTruncate, label.Text, label.Parent = Enum.TextTruncate.AtEnd, shown .. " (" .. searchTranslate(item.kind) .. ")", button
+                 local path = Instance.new("TextLabel")
+-                path.BackgroundTransparency, path.Position, path.Size = 1, UDim2.fromOffset(8, 21), UDim2.new(1, -16, 0, 16)
+-                path.Font, path.TextSize, path.TextColor3, path.TextXAlignment = Enum.Font.Code, 9, MUTED, Enum.TextXAlignment.Left
++                path.BackgroundTransparency, path.Position, path.Size = 1, UDim2.fromOffset(8, IS_MOBILE and 26 or 21), UDim2.new(1, -16, 0, 16)
++                path.Font, path.TextSize, path.TextColor3, path.TextXAlignment = Enum.Font.Code, IS_MOBILE and 12 or 9, MUTED, Enum.TextXAlignment.Left
+                 path.TextTruncate, path.Text, path.Parent = Enum.TextTruncate.AtEnd, translatedSearchPath(item.path), button
+-                button.Activated:Connect(function() pcall(item.open, item.term) end)
++                button.Activated:Connect(function()
++                    if sb:IsFocused() then sb:ReleaseFocus() end
++                    local ok, result = pcall(item.open, item.term)
++                    if not ok or result == false then
++                        Config.ControlError("Quick Feature Search", "Could not open settings", item.name)
++                    end
++                end)
+                 button.Parent = row
+                 if canFavorite then addFavoriteStar(row, item.flag) end
+                 matches[#matches + 1] = row
+             end
+             if #found > 60 then
+                 local more = Instance.new("TextLabel")
+-                more.LayoutOrder, more.Size, more.BackgroundTransparency = 61, UDim2.new(1, -6, 0, 25), 1
++                more.LayoutOrder, more.Size, more.BackgroundTransparency = 61, UDim2.new(1, -6, 0, IS_MOBILE and touchSize or 30), 1
+                 more.Font, more.TextSize, more.TextColor3 = Enum.Font.GothamMedium, 10, MUTED
++                more.TextWrapped = true
+                 more.Text = searchTranslate("Showing first 60 results; narrow the search.")
+                 more.Parent = sf
+                 matches[#matches + 1] = more
+@@ -55368,6 +55615,16 @@
+                 if not Unloaded and generation == searchGeneration then refreshSearch() end
+             end)
+         end)
++        local function refreshHomeLanguage()
++            if Unloaded or not wrap.Parent then return end
++            searchGeneration += 1
++            refreshFavorites()
++            refreshSearch()
++        end
++        NeverLose.Lib.refreshHomeLanguage = refreshHomeLanguage
++        table.insert(Cleanup, function()
++            if NeverLose.Lib.refreshHomeLanguage == refreshHomeLanguage then NeverLose.Lib.refreshHomeLanguage = nil end
++        end)
+         pcall(function() gSearch.tab:Resize() end)
+     end
+ 

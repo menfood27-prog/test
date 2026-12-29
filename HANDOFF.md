@@ -295,3 +295,22 @@ The verify directory began with a clean copy of the complete base source. Patche
 246 assertions across seven suites (config 52, layout 54, touch Home 33, desktop Home 32, controls 56, adapters 13, generic toggle 6). These counts include repeated checks at different sizes. The tests used mock files, signals, UI objects and a table-copy stand-in for HttpService JSON. They exercised the actual shared config encoder/decoder and selected handlers. No live Roblox session, actual rendering, physical input, real JSON service or executor storage was tested.
 
 **Next.** On phone and desktop verify portrait/landscape fit, section and popup clipping after resizing, scrolling, RU/EN switching, touch targets, button drag and key release. Test a disposable config and separate profiles with real storage, including a failed deletion and recovery after partial load. Persistent history of saves, the previous FPS restoration work and remaining plan sections are still open. No overall completion percentage was measured.
+
+## Repository update (2026-12-29)
+
+Published the following project files together on top of `7c814d3def201b86fbe31e7a09c9a1ceb1a612b5`.
+
+- [Menu and config patch](patches/phoenix-menu-config.patch) with the same SHA-256 recorded above. It is separate from the public `austerity.lua`, which is unchanged.
+- [Isolated UI tests](tests/test_phoenix_ui.py) for the edited source. The tests expect functions added in the patch.
+- [Luau check driver](tools/luau-check.cpp) with error reporting for unreadable files and non-string VM errors. The test mode executes extracted Luau chunks. Only use reviewed source.
+- [Discord preview](docs/Phoenix-Discord.txt) with the current publication status. There is no new release.
+
+Rechecked the patch against a clean copy of the public source and reran both compilation checks and all 246 assertions on the local edited copy. Each command below exited 0 in the verification workspace. The compiler object files came from the pinned Luau revision above. The workspace directories `base`, `compiler`, `project` and `verify` are local. Device and in-game checks remain pending.
+
+```sh
+git -C base apply --check ../project/patches/phoenix-menu-config.patch
+g++ -std=c++17 -DNDEBUG -Icompiler/Compiler/include -Icompiler/VM/include project/tools/luau-check.cpp compiler/obj/*.o -o verify/luau-check
+verify/luau-check -O0 verify/austerity.lua
+verify/luau-check -O1 verify/austerity.lua
+python3 project/tests/test_phoenix_ui.py verify/austerity.lua --luau verify/luau-check test
+```
