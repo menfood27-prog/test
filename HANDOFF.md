@@ -261,3 +261,37 @@ The patch makes mobile favorite rows, star/remove targets, search input, clear b
 Checks: `python3 .build_ui_patch.py && patch --batch -o .ui-applied.lua .ui-fixture.lua < phoenix-ui.patch && cmp .ui-applied.lua .ui-expected.lua && git apply --numstat phoenix-ui.patch` exited 0 on a synthetic fixture constructed from the source range. A separate in-memory comparison of all seven patch hunks against the actual source blob matched all 90 original context/deleted lines. This is not a full-project application, Luau compilation, layout test, device test, or Roblox test. No executable source was published.
 
 Next obtain a checkout, inspect its current branch and worktree, recheck the patch against the current source, build with Luau and test favorites, search navigation, scrolling, localization and touch targets on phone and PC. The prior autoload patch remains separate and unapplied. No overall completion percentage was measured.
+
+## Phoenix menu and config checks (2026-12-29)
+
+**Publication status.** This entry is the only repository change in this pass. The local menu/config changes and tests were delivered privately as `phoenix-menu-config.patch` and `test_phoenix_ui.py`. The public Lua file remains unchanged. The earlier rejection of publishing the full script still applies. No release, rename or FPS Booster change. The earlier separate patches were unavailable here. This pass used fresh edits against the source below. Do not stack the earlier UI or autoload patches on top.
+
+**Inputs.** Read the three project files on `main` at `393515a6b43140a29837820c52127258f06bc821`. Verified their Git blob IDs against the tree. Base `austerity.lua` blob `daf24e628afcb28c739bac95e4a66bca160bec65`, locally edited blob `55be370166641132e167e238b5203b7fa20eb05c`. Patch SHA-256 `162332c81cbcd0b2d10db38cbe4c651ed6c2ef248fc9e5cc4f65f3c0d9c7a037`. The supplied ZIP matched SHA-256 `d387421a1040d7b863a12d5349218ecc9160eb6c28b221a1e2760488fc1a739c` and passed Python ZipFile.testzip(). Its Lua filenames comprise 172 LocalScript and 488 ModuleScript entries. No exact matches for the project favorite key, touch settings filename, shared config directory or Home search heading in those 660 files. Archive version and live compatibility remain unknown.
+
+**Local scope.**
+
+- Existing menu size presets now affect mobile window dimensions within the available space. Standard pages stack below 448 logical content units. Full-width pages retain their own layout. Narrow Home places the favorites and search column first. Touch sizes account for the configured UI scale. Eight selected help labels use a wrapping text path.
+- Search normalizes whitespace, ranks exact identifiers, recognizes translated category names and reports opening failures. Dynamic results and favorites refresh on language changes. A favorite opens its section. The existing top-right active list remains optional.
+- Config saves require readback. A bad typed name no longer falls back to overwriting the selected config. Autoload checks writes, deletion and missing file functions. Rename/delete report partial success if the marker cannot be updated. A failed verification can still leave changed files. These operations are not atomic.
+- Move mode temporarily reveals selected buttons even with global visibility off or full transparency. Keyboard capture cancels on focus loss. The Configs page has three independent session undo stacks for manual config, button and keybind loads. Each retains up to three prior states. Undo reapplies settings without rewriting the profile files. Unload clears history. This does not recover an overwritten file after restart. A failed shared setter can leave partial changes. A snapshot is kept if the apply phase started.
+
+**Verification.** Reconstructed a local baseline from GitHub blobs. Used the Git index for comparison. Built a temporary C++ driver with g++ against Luau commit `658989e5a686c2983fc47bbf28c20a4733aef232` (exit 0). Its -O modes invoke luau_compile and discard bytecode. Its test mode uses the Luau VM only on extracted test chunks. The driver is local to this workspace. The following final commands each exited 0.
+
+```sh
+./luau-check -O0 base/austerity.lua
+./luau-check -O1 base/austerity.lua
+git -C project diff --check
+git -C verify apply --check ../phoenix-menu-config.patch
+git -C verify apply ../phoenix-menu-config.patch
+cmp verify/austerity.lua project/austerity.lua
+git -C verify apply --reverse --check ../phoenix-menu-config.patch
+./luau-check -O0 verify/austerity.lua
+./luau-check -O1 verify/austerity.lua
+python3 test_phoenix_ui.py verify/austerity.lua --luau ./luau-check test
+```
+
+The verify directory began with a clean copy of the complete base source. Patched SHA-256 `2b796a29e4a64025896832301664fd91c81a42ab8227adaf62afc714fb4cde1e`. With a normal Luau CLI on PATH the test script accepts `python3 test_phoenix_ui.py austerity.lua` on the edited version. The custom driver invocation above is the one run here.
+
+246 assertions across seven suites (config 52, layout 54, touch Home 33, desktop Home 32, controls 56, adapters 13, generic toggle 6). These counts include repeated checks at different sizes. The tests used mock files, signals, UI objects and a table-copy stand-in for HttpService JSON. They exercised the actual shared config encoder/decoder and selected handlers. No live Roblox session, actual rendering, physical input, real JSON service or executor storage was tested.
+
+**Next.** On phone and desktop verify portrait/landscape fit, section and popup clipping after resizing, scrolling, RU/EN switching, touch targets, button drag and key release. Test a disposable config and separate profiles with real storage, including a failed deletion and recovery after partial load. Persistent history of saves, the previous FPS restoration work and remaining plan sections are still open. No overall completion percentage was measured.
