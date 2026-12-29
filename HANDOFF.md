@@ -250,3 +250,14 @@ In the preceding continuation an isolated `autoload-fix.patch` was produced and 
 Further source inspection shows Home favorites already registers config data and provides add/remove and settings navigation; its mobile rows are 40 pixels high with font size 11. This is a source observation, not a usability test. Test the actual favorite controls and their config round trip on both phone and PC before drawing conclusions.
 
 No script was built or tested in-game in this continuation. No overall completion percentage was measured. Next obtain a checkout, inspect its current branch and working tree, and verify any benign local changes against the current source; test real executor storage and restore behavior. The game archive and prior unpublished FPS implementation were not available in the workspace.
+
+
+## Search and favorites interface patch (2026-12-29)
+
+The user asked to continue the plan. On the observed default branch, `austerity.lua` had Git blob `daf24e628afcb28c739bac95e4a66bca160bec65`. The workspace did not contain a project checkout or game archive. A separate `phoenix-ui.patch` was prepared and saved privately for the user; it is not applied or published in this repository. The earlier rejection of publishing the full script remains in force; do not retry that action through another route.
+
+The patch makes mobile favorite rows, star/remove targets, search input, clear button, and initial search rows 44 pixels high or wide as appropriate, raises selected text sizes and scrollbar widths on mobile, translates initial search names and tags, and reports errors raised when opening an indexed search result. It keeps existing PC dimensions and settings/config behavior. The result list already used 46-pixel mobile rows. Displayed sizes are source values, not evidence of physical touch targets after UI scaling, legibility, or runtime behavior.
+
+Checks: `python3 .build_ui_patch.py && patch --batch -o .ui-applied.lua .ui-fixture.lua < phoenix-ui.patch && cmp .ui-applied.lua .ui-expected.lua && git apply --numstat phoenix-ui.patch` exited 0 on a synthetic fixture constructed from the source range. A separate in-memory comparison of all seven patch hunks against the actual source blob matched all 90 original context/deleted lines. This is not a full-project application, Luau compilation, layout test, device test, or Roblox test. No executable source was published.
+
+Next obtain a checkout, inspect its current branch and worktree, recheck the patch against the current source, build with Luau and test favorites, search navigation, scrolling, localization and touch targets on phone and PC. The prior autoload patch remains separate and unapplied. No overall completion percentage was measured.
